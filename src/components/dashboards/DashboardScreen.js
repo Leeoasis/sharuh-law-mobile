@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Calendar } from 'react-native-calendars';
 import { useDispatch, useSelector } from 'react-redux';
 import Toast from 'react-native-toast-message';
+import PasswordInput from '../auth/PasswordInput';
 import axiosInstance from '../../api/axiosInstance';
 import { openSecureDocument } from '../../utils/openSecureDocument';
 import { logout } from '../../redux/actions/logout';
@@ -41,6 +42,11 @@ import {
 } from '../../redux/features/caseSlice';
 import { updateFnbCollectionPlan } from '../../redux/features/depositSlice';
 import { subscribeToNotifications } from '../../services/notifications';
+import MatterHub, { QuotationInbox } from '../matters/MatterHub';
+import VirtualOfficeHub from '../office/VirtualOfficeHub';
+import MarketplaceSettings from '../admin/MarketplaceSettings';
+import PractitionerProfileEditor from '../lawyer/PractitionerProfileEditor';
+import AccountingHub from '../accounting/AccountingHub';
 
 const COURTS = [
   'CCMA/Bargaining Council (Arbitration)',
@@ -67,9 +73,18 @@ const REFERRAL_PLANS = [
 const EVENT_TYPES = ['Consultation', 'Court date', 'Filing deadline', 'Follow-up', 'Payment follow-up'];
 
 const tabsByRole = {
-  client: ['Home', 'Cases', 'Calendar', 'Messages', 'Notifications', 'Profile'],
-  lawyer: ['Home', 'My Cases', 'Available', 'Clients', 'Billing', 'Calendar', 'Messages', 'Notifications', 'Profile'],
-  admin: ['Home', 'Applications', 'Case Oversight', 'Notifications', 'Profile'],
+  client: ['Home', 'Matters', 'Cases', 'Virtual Office', 'Calendar', 'Messages', 'Notifications', 'Profile'],
+  lawyer: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Virtual Office', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Calendar', 'Messages', 'Notifications', 'Profile'],
+  admin: ['Home', 'Applications', 'Client Case Matching', 'Matter Workspace', 'Virtual Office', 'Marketplace Settings', 'Notifications', 'Profile'],
+};
+const lawyerTabsByPackage = {
+  matters: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Calendar', 'Messages', 'Notifications', 'Billing', 'Practice Profile', 'Profile'],
+  virtual_office: ['Home', 'Messages', 'Calendar', 'Notifications', 'Virtual Office', 'Billing', 'Practice Profile', 'Profile'],
+  accounting: ['Home', 'Notifications', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
+  matters_virtual_office: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Calendar', 'Messages', 'Notifications', 'Virtual Office', 'Billing', 'Practice Profile', 'Profile'],
+  matters_accounting: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Calendar', 'Messages', 'Notifications', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
+  virtual_office_accounting: ['Home', 'Messages', 'Calendar', 'Notifications', 'Virtual Office', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
+  all_three: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Calendar', 'Messages', 'Notifications', 'Virtual Office', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
 };
 
 const showError = (error) => Toast.show({ type: 'error', text1: String(error || 'Something went wrong') });
@@ -79,15 +94,20 @@ function Field({ label, value, onChangeText, multiline, keyboardType, secureText
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput
-        style={[styles.input, multiline && styles.textArea]}
+      {secureTextEntry ? <PasswordInput
         value={String(value ?? '')}
         onChangeText={onChangeText}
-        multiline={multiline}
-        keyboardType={keyboardType}
-        secureTextEntry={secureTextEntry}
-        placeholderTextColor="#9ca3af"
-      />
+        wrapperStyle={[styles.input, styles.passwordInput]}
+        inputStyle={styles.passwordTextInput}
+        toggleStyle={styles.passwordToggle}
+      /> : <TextInput
+          style={[styles.input, multiline && styles.textArea]}
+          value={String(value ?? '')}
+          onChangeText={onChangeText}
+          multiline={multiline}
+          keyboardType={keyboardType}
+          placeholderTextColor="#9ca3af"
+        />}
     </View>
   );
 }
@@ -165,7 +185,48 @@ function QuickAction({ title, detail, onPress }) {
   );
 }
 
-function DashboardHome({ role, profile, cases, availableCases, lawyers, notifications, setTab }) {
+function MatterUpdates({ onOpenMatter }) {
+  const [summary, setSummary] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    axiosInstance.get('/api/matter_summary').then((response) => {
+      if (active) setSummary(response.data);
+    }).catch((failure) => {
+      if (active) setError(failure.response?.data?.error || failure.message || 'Unable to load matter updates');
+    });
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>Matter updates</Text>
+      {error ? <Text style={styles.error}>{error}</Text> : !summary ? <ActivityIndicator color="#f59e0b" /> : <>
+        <View style={styles.overview}>
+          <StatCard label="Active matters" value={summary.active_matters} />
+          <StatCard label="Pending tasks" value={summary.pending_tasks} tone="amber" />
+          <StatCard label="Overdue tasks" value={summary.overdue_tasks} />
+        </View>
+        <View style={styles.overview}>
+          <StatCard label="Pending quotations" value={summary.pending_quotations} />
+          <StatCard label="Pending payments" value={summary.pending_payments} tone="amber" />
+          <StatCard label="Open disputes" value={summary.open_disputes} />
+        </View>
+        <Text style={styles.label}>Upcoming appointments and deadlines</Text>
+        {!summary.dates.length && <Empty>No upcoming matter dates.</Empty>}
+        {summary.dates.slice(0, 5).map((item) => (
+          <View key={item.id} style={styles.compactCard}>
+            <Text style={styles.cardTitle}>{item.title}</Text>
+            <Text style={styles.meta}>{new Date(item.starts_at).toLocaleString()} · {item.case_title}</Text>
+            {onOpenMatter && <Button title="Open Matter Workspace" tone="secondary" onPress={() => onOpenMatter(item.case_id)} />}
+          </View>
+        ))}
+      </>}
+    </View>
+  );
+}
+
+function DashboardHome({ role, profile, cases, availableCases, lawyers, notifications, setTab, availableTabs, onOpenMatter }) {
   const name = profile.name || 'there';
   const nextCase = cases[0];
   const pendingApplications = lawyers.filter((item) => item.approved == null || item.approved === false);
@@ -180,21 +241,27 @@ function DashboardHome({ role, profile, cases, availableCases, lawyers, notifica
       <View style={styles.quickGrid}>
         {role === 'client' && <>
           <QuickAction title="Create or Update Case" detail={`${cases.length} case${cases.length === 1 ? '' : 's'} on file`} onPress={() => setTab('Cases')} />
+          {availableTabs.includes('Virtual Office') && <QuickAction title="Virtual Office" detail="Shared reception and appointment tools" onPress={() => setTab('Virtual Office')} />}
           <QuickAction title="Schedule" detail="Court dates and consultations" onPress={() => setTab('Calendar')} />
           <QuickAction title="Messages" detail={nextCase?.lawyer?.name ? `Contact ${nextCase.lawyer.name}` : 'Appears when a lawyer accepts'} onPress={() => setTab('Messages')} />
         </>}
         {role === 'lawyer' && <>
-          <QuickAction title="Available Cases" detail={`${availableCases.length} matching referral${availableCases.length === 1 ? '' : 's'}`} onPress={() => setTab('Available')} />
-          <QuickAction title="My Cases" detail={`${cases.length} accepted case${cases.length === 1 ? '' : 's'}`} onPress={() => setTab('My Cases')} />
-          <QuickAction title="Billing" detail={profile.fnb_referral_plan || profile.collection_plan || 'FNB collection'} onPress={() => setTab('Billing')} />
-          <QuickAction title="Messages" detail="Client contact cards" onPress={() => setTab('Messages')} />
+          {availableTabs.includes('Available') && <QuickAction title="Available Cases" detail={`${availableCases.length} matching referral${availableCases.length === 1 ? '' : 's'}`} onPress={() => setTab('Available')} />}
+          {availableTabs.includes('My Cases') && <QuickAction title="My Cases" detail={`${cases.length} accepted case${cases.length === 1 ? '' : 's'}`} onPress={() => setTab('My Cases')} />}
+          {availableTabs.includes('Billing') && <QuickAction title="Billing" detail={profile.fnb_referral_plan || profile.collection_plan || 'FNB collection'} onPress={() => setTab('Billing')} />}
+          {availableTabs.includes('Messages') && <QuickAction title="Messages" detail="Client contact cards" onPress={() => setTab('Messages')} />}
+          {availableTabs.includes('Virtual Office') && <QuickAction title="Virtual Office" detail="Reception, appointments, and follow-ups" onPress={() => setTab('Virtual Office')} />}
+          {availableTabs.includes('Virtual Accountant') && <QuickAction title="Virtual Accountant" detail="Practice finances, invoices, and reports" onPress={() => setTab('Virtual Accountant')} />}
         </>}
         {role === 'admin' && <>
           <QuickAction title="Applications" detail={`${pendingApplications.length} pending review`} onPress={() => setTab('Applications')} />
           <QuickAction title="Case Oversight" detail={`${cases.length} case${cases.length === 1 ? '' : 's'} in view`} onPress={() => setTab('Case Oversight')} />
           <QuickAction title="Notifications" detail={`${notifications.length} update${notifications.length === 1 ? '' : 's'}`} onPress={() => setTab('Notifications')} />
+          <QuickAction title="Virtual Office" detail="Practice reception and office queues" onPress={() => setTab('Virtual Office')} />
+          <QuickAction title="Marketplace Settings" detail="Practice areas and verification" onPress={() => setTab('Marketplace Settings')} />
         </>}
       </View>
+      <MatterUpdates onOpenMatter={availableTabs.includes('Matters') || role === 'admin' ? onOpenMatter : null} />
     </View>
   );
 }
@@ -250,7 +317,7 @@ function ProfilePanel({ profile, role, onSave, saving }) {
   );
 }
 
-function ClientCases({ profile, cases, dispatch, loading }) {
+function ClientCases({ profile, cases, dispatch, loading, onOpenMatter }) {
   const [form, setForm] = useState(EMPTY_CASE);
   const [editingId, setEditingId] = useState(null);
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
@@ -302,14 +369,17 @@ function ClientCases({ profile, cases, dispatch, loading }) {
       {editingId && <Button title="Cancel" tone="secondary" onPress={() => { setEditingId(null); setForm(EMPTY_CASE); }} />}</View>
     <Text style={styles.sectionTitle}>My Cases</Text>
     {!cases.length ? <Empty>No cases yet.</Empty> : cases.map((item) => <CaseCard key={item.id} item={item} actions={<>
-      <Button title="Edit" tone="secondary" onPress={() => edit(item)} /><Button title="Delete" tone="danger" onPress={() => remove(item)} />
+      <Button title="Open Workspace" onPress={() => onOpenMatter(item.id)} />
+      {item.status === 'open' && <><Button title="Edit" tone="secondary" onPress={() => edit(item)} /><Button title="Delete" tone="danger" onPress={() => remove(item)} /></>}
     </>} />)}
   </View>;
 }
 
-function CalendarPanel({ role, userId, cases }) {
+function CalendarPanel({ role, userId, cases, onOpenMatter }) {
   const [selected, setSelected] = useState(new Date().toISOString().slice(0, 10));
   const [events, setEvents] = useState([]);
+  const [matterSummary, setMatterSummary] = useState(null);
+  const [matterSummaryError, setMatterSummaryError] = useState('');
   const [eventForm, setEventForm] = useState({ title: '', type: EVENT_TYPES[0], caseId: '', notes: '' });
   const storageKey = `dashboardCalendar:${role}:${userId || 'guest'}`;
   const eventsForSelected = events.filter((event) => event.date === selected);
@@ -323,6 +393,10 @@ function CalendarPanel({ role, userId, cases }) {
   }), {
     [selected]: { selected: true, selectedColor: '#f59e0b', marked: eventsForSelected.length > 0, dotColor: '#059669' },
   });
+  (matterSummary?.dates || []).forEach((date) => {
+    const day = new Date(date.starts_at).toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });
+    markedDates[day] = { ...(markedDates[day] || {}), marked: true, dotColor: '#1d4ed8' };
+  });
 
   useEffect(() => {
     let active = true;
@@ -331,6 +405,16 @@ function CalendarPanel({ role, userId, cases }) {
     }).catch(() => {});
     return () => { active = false; };
   }, [storageKey]);
+
+  useEffect(() => {
+    let active = true;
+    axiosInstance.get('/api/matter_summary').then((response) => {
+      if (active) setMatterSummary(response.data);
+    }).catch((error) => {
+      if (active) setMatterSummaryError(error.response?.data?.error || error.message || 'Unable to load matter dates');
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     AsyncStorage.setItem(storageKey, JSON.stringify(events)).catch(() => {});
@@ -356,6 +440,16 @@ function CalendarPanel({ role, userId, cases }) {
 
   return <View><Text style={styles.sectionTitle}>Calendar</Text>
     <Text style={styles.helper}>Track consultations, court dates, filing deadlines, and follow-ups.</Text>
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>Shared matter dates</Text>
+      {matterSummaryError ? <Text style={styles.error}>{matterSummaryError}</Text> : !matterSummary ? <ActivityIndicator color="#f59e0b" /> : !matterSummary.dates.length ? <Empty>No upcoming matter dates.</Empty> : matterSummary.dates.map((item) => (
+        <View key={item.id} style={styles.compactCard}>
+          <Text style={styles.cardTitle}>{item.title}</Text>
+          <Text style={styles.meta}>{new Date(item.starts_at).toLocaleString()} · {item.case_title}</Text>
+          <Button title="Open Matter Workspace" tone="secondary" onPress={() => onOpenMatter(item.case_id)} />
+        </View>
+      ))}
+    </View>
     <Calendar onDayPress={(day) => setSelected(day.dateString)} markedDates={markedDates} />
     <View style={styles.card}>
       <Text style={styles.cardTitle}>Add item for {selected}</Text>
@@ -388,9 +482,19 @@ function CalendarPanel({ role, userId, cases }) {
   </View>;
 }
 
-function NotificationPanel({ notifications }) {
-  return <View><Text style={styles.sectionTitle}>Notifications</Text>{!notifications?.length ? <Empty>No notifications yet.</Empty> : notifications.map((item, index) =>
-    <View key={item.id || index} style={styles.card}><Text style={styles.body}>{item.message || item.title || String(item)}</Text></View>)}</View>;
+function NotificationPanel({ notifications, onMarkRead, onMarkAllRead }) {
+  const unread = notifications.filter((item) => item.read !== true);
+  return <View>
+    <Text style={styles.sectionTitle}>Notification Centre</Text>
+    <Text style={styles.helper}>{unread.length ? `${unread.length} unread update${unread.length === 1 ? '' : 's'}` : 'You are all caught up.'}</Text>
+    {!!unread.length && <Button title="Mark all read" tone="secondary" onPress={onMarkAllRead} />}
+    {!notifications?.length ? <Empty>No notifications yet.</Empty> : notifications.map((item, index) =>
+      <View key={item.id || index} style={[styles.card, item.read === true && styles.readNotification]}>
+        <Text style={styles.body}>{item.message || item.title || String(item)}</Text>
+        <Text style={styles.meta}>{item.created_at ? new Date(item.created_at).toLocaleString() : 'Just now'}{item.case_id ? ` · Matter #${item.case_id}` : ''}</Text>
+        {item.id && item.read !== true && <Button title="Mark as read" tone="secondary" onPress={() => onMarkRead(item.id)} />}
+      </View>)}
+  </View>;
 }
 
 function MessagesPanel({ role, cases, clients }) {
@@ -548,8 +652,19 @@ export default function DashboardScreen({ role }) {
   const [refreshing, setRefreshing] = useState(false);
   const [feeCase, setFeeCase] = useState(null);
   const [collectionPlan, setCollectionPlan] = useState('basic');
+  const [matterToOpen, setMatterToOpen] = useState(null);
   const userId = profile.id || authUser?.id;
   const displayName = profile.name || authUser?.name || 'Dashboard';
+  const availableTabs = useMemo(() => {
+    if (role !== 'lawyer') return tabsByRole[role] || tabsByRole.client;
+    const rawPackage = String(profile.practitioner_service_package || profile.fnb_referral_plan || profile.collection_plan || '')
+      .trim().toLowerCase().replace(/\s+/g, '_');
+    return lawyerTabsByPackage[rawPackage] || lawyerTabsByPackage.all_three;
+  }, [profile.collection_plan, profile.fnb_referral_plan, profile.practitioner_service_package, role]);
+
+  useEffect(() => {
+    if (!availableTabs.includes(tab)) setTab(availableTabs[0]);
+  }, [availableTabs, tab]);
 
   const load = useCallback(async () => {
     if (!authUser?.id) return;
@@ -603,10 +718,39 @@ export default function DashboardScreen({ role }) {
   */
 
   const content = useMemo(() => {
-    if (tab === 'Home') return <DashboardHome role={role} profile={profile} cases={cases} availableCases={availableCases} lawyers={lawyers} notifications={notifications} setTab={setTab} />;
-    if (tab === 'Cases') return <ClientCases profile={profile} cases={cases} dispatch={dispatch} loading={caseLoading} />;
-    if (tab === 'My Cases') return <View><Text style={styles.sectionTitle}>Case Management</Text>{!cases.length ? <Empty>No accepted cases yet.</Empty> : cases.filter((item) => item.status === 'claimed').map((item) => <CaseCard key={item.id} item={item} actions={item.platform_fee_status === 'pending' ? <Text style={styles.meta}>Fee will be included in FNB month-end collection.</Text> : null} />)}</View>;
-    if (tab === 'Available') return <View><Text style={styles.sectionTitle}>Available Cases</Text>{!availableCases.length ? <Empty>No matching open cases.</Empty> : availableCases.map((item) => <CaseCard key={item.id} item={item} actions={item.quotation_workflow ? <Text style={styles.body}>Client selection required. Respond to quotation requests in the web workspace.</Text> : <Button title="Accept Case" onPress={() => setFeeCase(item)} />} />)}</View>;
+    if (tab === 'Home') return <DashboardHome
+      role={role}
+      profile={profile}
+      cases={cases}
+      availableCases={availableCases}
+      lawyers={lawyers}
+      notifications={notifications}
+      setTab={setTab}
+      availableTabs={availableTabs}
+      onOpenMatter={(id) => {
+        setMatterToOpen(String(id));
+        setTab(role === 'admin' ? 'Matter Workspace' : 'Matters');
+      }}
+    />;
+    if (tab === 'Matters' || tab === 'Matter Workspace') {
+      return <MatterHub user={{ ...authUser, ...profile, role }} initialMatterId={matterToOpen} />;
+    }
+    if (tab === 'Quotation Requests') return <QuotationInbox />;
+    if (tab === 'Virtual Office') {
+      return <VirtualOfficeHub onOpenMatter={availableTabs.includes('Matters') || role === 'admin' ? (id) => {
+        setMatterToOpen(String(id));
+        setTab(role === 'admin' ? 'Matter Workspace' : 'Matters');
+      } : undefined} />;
+    }
+    if (tab === 'Marketplace Settings') return <MarketplaceSettings />;
+    if (tab === 'Practice Profile') return <PractitionerProfileEditor user={{ ...authUser, ...profile }} />;
+    if (tab === 'Virtual Accountant') return <AccountingHub />;
+    if (tab === 'Cases') return <ClientCases profile={profile} cases={cases} dispatch={dispatch} loading={caseLoading} onOpenMatter={(id) => {
+      setMatterToOpen(String(id));
+      setTab('Matters');
+    }} />;
+    if (tab === 'My Cases') return <View><Text style={styles.sectionTitle}>Case Management</Text>{!cases.length ? <Empty>No accepted cases yet.</Empty> : cases.filter((item) => item.status === 'claimed').map((item) => <CaseCard key={item.id} item={item} actions={<><Button title="Open Matter Workspace" onPress={() => { setMatterToOpen(String(item.id)); setTab('Matters'); }} />{item.platform_fee_status === 'pending' ? <Text style={styles.meta}>Fee will be included in FNB month-end collection.</Text> : null}</>} />)}</View>;
+    if (tab === 'Available') return <View><Text style={styles.sectionTitle}>Available Cases</Text>{!availableCases.length ? <Empty>No matching open cases.</Empty> : availableCases.map((item) => <CaseCard key={item.id} item={item} actions={item.quotation_workflow ? <View><Text style={styles.body}>Client selection required. Submit or revise your proposal from Quotation Requests.</Text><Button title="Open Quotation Requests" tone="secondary" onPress={() => setTab('Quotation Requests')} /></View> : <Button title="Accept Case" onPress={() => setFeeCase(item)} />} />)}</View>;
     if (tab === 'Clients') {
       const ids = cases.filter((item) => item.status === 'claimed').map((item) => item.client_id);
       const visible = clients.filter((item) => ids.includes(item.id));
@@ -617,14 +761,22 @@ export default function DashboardScreen({ role }) {
     }
     if (tab === 'Applications') {
       const pending = lawyers.filter((item) => item.approved == null || item.approved === false);
-      const decide = (lawyer, approved) => Alert.alert(`${approved ? 'Approve' : 'Reject'} lawyer?`, lawyer.name, [{ text: 'Cancel' }, { text: 'Confirm', onPress: async () => {
-        try {
-          const user = { ...lawyer, approved }; delete user.id;
-          await dispatch(updateProfile({ id: lawyer.id, profileData: { user } })).unwrap();
-          if (approved) await dispatch(approveLawyer(lawyer.id)).unwrap();
-          await dispatch(fetchLawyers()); showSuccess(`Application ${approved ? 'approved' : 'rejected'}`);
-        } catch (error) { showError(error); }
-      } }]);
+      const decide = (lawyer, approved) => Alert.alert(`${approved ? 'Approve' : 'Reject'} lawyer?`, lawyer.name, [
+        { text: 'Cancel' },
+        {
+          text: 'Confirm',
+          onPress: async () => {
+            try {
+              if (approved) await dispatch(approveLawyer(lawyer.id)).unwrap();
+              else await axiosInstance.post(`/api/users/${lawyer.id}/reject`);
+              await dispatch(fetchLawyers());
+              showSuccess(`Application ${approved ? 'approved' : 'rejected'}`);
+            } catch (error) {
+              showError(error?.response?.data?.error || error?.response?.data?.message || error?.message || error);
+            }
+          },
+        },
+      ]);
       const openDoc = async (value) => { if (!value) return; try { await openSecureDocument(value); } catch (error) { showError(error.message || 'Unable to download document'); } };
       const verifyPop = async (lawyer, status) => {
         try {
@@ -663,13 +815,30 @@ export default function DashboardScreen({ role }) {
         </View>;
       })}</View>;
     }
-    if (tab === 'Case Oversight') return <View><Text style={styles.sectionTitle}>Case Oversight</Text>{!cases.length ? <Empty>No cases available.</Empty> : cases.map((item) => <CaseCard key={item.id} item={item} actions={item.lawyer ? <Button title="Unassign Lawyer" tone="danger" onPress={async () => { try { await dispatch(unassignCase({ caseId: item.id, adminId: userId })).unwrap(); showSuccess('Lawyer unassigned'); } catch (error) { showError(error); } }} /> : <Text style={styles.warning}>Awaiting lawyer acceptance</Text>} />)}</View>;
-    if (tab === 'Calendar') return <CalendarPanel role={role} userId={userId} cases={cases} />;
+    if (tab === 'Case Oversight' || tab === 'Client Case Matching') return <View><Text style={styles.sectionTitle}>{tab}</Text>{!cases.length ? <Empty>No cases available.</Empty> : cases.map((item) => <CaseCard key={item.id} item={item} actions={<><Button title="Open Matter Workspace" onPress={() => { setMatterToOpen(String(item.id)); setTab('Matter Workspace'); }} />{item.lawyer ? <Button title="Unassign Lawyer" tone="danger" onPress={async () => { try { await dispatch(unassignCase({ caseId: item.id, adminId: userId })).unwrap(); showSuccess('Lawyer unassigned'); } catch (error) { showError(error); } }} /> : <Text style={styles.warning}>Awaiting lawyer acceptance</Text>}</>} />)}</View>;
+    if (tab === 'Calendar') return <CalendarPanel role={role} userId={userId} cases={cases} onOpenMatter={availableTabs.includes('Matters') || role === 'admin' ? (id) => {
+      setMatterToOpen(String(id));
+      setTab(role === 'admin' ? 'Matter Workspace' : 'Matters');
+    } : undefined} />;
     if (tab === 'Messages') return <MessagesPanel role={role} cases={cases} clients={clients} />;
-    if (tab === 'Notifications') return <NotificationPanel notifications={notifications} />;
+    if (tab === 'Notifications') return <NotificationPanel
+      notifications={notifications}
+      onMarkRead={async (notificationId) => {
+        try {
+          await axiosInstance.patch(`/api/notifications/${notificationId}/read`);
+          await dispatch(fetchNotifications(userId));
+        } catch (error) { showError(error.response?.data?.error || error.message); }
+      }}
+      onMarkAllRead={async () => {
+        try {
+          await axiosInstance.patch('/api/notifications/read_all');
+          await dispatch(fetchNotifications(userId));
+        } catch (error) { showError(error.response?.data?.error || error.message); }
+      }}
+    />;
     if (tab === 'Profile') return <ProfilePanel profile={profile} role={role} onSave={saveProfile} saving={userLoading} />;
     return null;
-  }, [availableCases, caseLoading, cases, clients, collectionPlan, dispatch, lawyers, load, notifications, profile, role, tab, userId, userLoading]);
+  }, [authUser, availableCases, availableTabs, caseLoading, cases, clients, collectionPlan, dispatch, lawyers, load, matterToOpen, notifications, profile, role, tab, userId, userLoading]);
 
   return <View style={styles.screen}>
     <View style={styles.header}>
@@ -684,7 +853,7 @@ export default function DashboardScreen({ role }) {
     <ScrollView style={styles.content} contentContainerStyle={styles.contentContainer} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="#f59e0b" />}>{(userLoading && !profile.id) ? <ActivityIndicator size="large" color="#f59e0b" /> : content}</ScrollView>
     <View style={styles.bottomNavShell}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.bottomNav}>
-        {tabsByRole[role].map((item) => <TouchableOpacity key={item} style={[styles.navItem, tab === item && styles.activeNavItem]} onPress={() => setTab(item)}><Text style={[styles.navText, tab === item && styles.activeNavText]}>{item}</Text></TouchableOpacity>)}
+        {availableTabs.map((item) => <TouchableOpacity key={item} style={[styles.navItem, tab === item && styles.activeNavItem]} onPress={() => setTab(item)}><Text style={[styles.navText, tab === item && styles.activeNavText]}>{item}</Text></TouchableOpacity>)}
       </ScrollView>
     </View>
     <Modal transparent visible={!!feeCase} animationType="fade" onRequestClose={() => setFeeCase(null)}><View style={styles.modalBackdrop}><View style={styles.modal}><Text style={styles.cardTitle}>Accept referral</Text><Text style={styles.body}>Accept "{feeCase?.title}" under your selected FNB month-end collection plan.</Text><Button title="Accept Referral" onPress={() => confirmAccept('fnb_collection')} /><Button title="Cancel" tone="danger" onPress={() => setFeeCase(null)} /></View></View></Modal>
@@ -727,8 +896,12 @@ const styles = StyleSheet.create({
   body: { color: '#374151', fontSize: 15, lineHeight: 22, marginTop: 8 }, meta: { color: '#6b7280', marginTop: 6 },
   helper: { color: '#6b7280', fontSize: 14, lineHeight: 20, marginTop: -8, marginBottom: 12 },
   success: { color: '#047857', fontWeight: '700', marginTop: 8 }, warning: { color: '#b45309', fontWeight: '700' }, error: { color: '#b91c1c', backgroundColor: '#fee2e2', padding: 10 }, muted: { color: '#9ca3af', marginTop: 8 }, link: { color: '#2563eb', textDecorationLine: 'underline', marginTop: 9 },
+  readNotification: { opacity: 0.75 },
   field: { marginBottom: 14 }, label: { color: '#374151', fontSize: 13, fontWeight: '700', marginBottom: 6 },
   input: { backgroundColor: 'white', color: '#111827', borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10, paddingHorizontal: 13, paddingVertical: 12, fontSize: 15 }, textArea: { minHeight: 100, textAlignVertical: 'top' },
+  passwordInput: { flexDirection: 'row', alignItems: 'center', paddingVertical: 0, minHeight: 48 },
+  passwordTextInput: { color: '#111827', fontSize: 15, paddingVertical: 0 },
+  passwordToggle: { paddingLeft: 12, paddingVertical: 10 },
   picker: { backgroundColor: 'white', borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10, marginBottom: 14, overflow: 'hidden' },
   button: { borderRadius: 9, paddingVertical: 10, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', marginVertical: 4, minWidth: 88 },
   primaryButton: { backgroundColor: '#f59e0b' }, secondaryButton: { backgroundColor: '#e5e7eb' }, dangerButton: { backgroundColor: '#dc2626' }, successButton: { backgroundColor: '#059669' }, disabled: { opacity: 0.5 },

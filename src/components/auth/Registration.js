@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Platform, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Platform, Linking } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { fetchreg } from '../../redux/auth/registerSlice';
 import Toast from 'react-native-toast-message';
@@ -7,6 +7,7 @@ import { Picker } from '@react-native-picker/picker';
 import * as DocumentPicker from 'expo-document-picker';
 import AppTopBar from '../common/AppTopBar';
 import { toSafeUploadAsset, validateUploadAsset } from '../../utils/uploadSecurity';
+import PasswordInput from './PasswordInput';
 
 const courtGroups = [
   {
@@ -105,11 +106,37 @@ const filterGroups = (groups, search) => {
     .filter((group) => group.options.length > 0);
 };
 
-const practitionerTiers = [
-  { label: 'Basic Platform - R1,500/month - up to 10 enquiries', value: 'basic' },
-  { label: 'Classic Platform - R2,500/month - up to 20 enquiries', value: 'classic' },
-  { label: 'Golden Platform - R3,500/month - up to 50 enquiries', value: 'golden' },
+const practitionerServicePackages = [
+  { key: 'matters', label: 'Matters', price: 1000, legacyPlan: 'basic', services: ['new_cases'], summary: 'Lead intake, client matching and new matter acquisition.' },
+  { key: 'virtual_office', label: 'Virtual Office', price: 1500, legacyPlan: 'classic', services: ['virtual_office'], summary: 'Reception, appointments, callbacks and office coordination.' },
+  { key: 'accounting', label: 'Accounting', price: 1500, legacyPlan: 'golden', services: ['accounting'], summary: 'Virtual Accountant, trust and business books, approvals and reporting.' },
+  { key: 'matters_virtual_office', label: 'Matters + Virtual Office', price: 2000, legacyPlan: 'golden', services: ['new_cases', 'virtual_office'], summary: 'Bundle the intake and operations workspace for a lower combined rate.' },
+  { key: 'matters_accounting', label: 'Matters + Accounting', price: 2000, legacyPlan: 'golden', services: ['new_cases', 'accounting'], summary: 'Bundle matters with the accounting workspace for a lower combined rate.' },
+  { key: 'virtual_office_accounting', label: 'Virtual Office + Accounting', price: 2000, legacyPlan: 'golden', services: ['virtual_office', 'accounting'], summary: 'Bundle operations and accounting for a lower combined rate.' },
+  { key: 'all_three', label: 'All three services', price: 2500, legacyPlan: 'golden', services: ['new_cases', 'virtual_office', 'accounting'], summary: 'Full access across the platform: matters, virtual office and accounting.' },
 ];
+
+const southAfricanBanks = [
+  { name: 'Absa', branchCode: '632005' },
+  { name: 'African Bank', branchCode: '430000' },
+  { name: 'Bank Zero', branchCode: '888000' },
+  { name: 'Capitec Bank', branchCode: '470010' },
+  { name: 'Discovery Bank', branchCode: '679000' },
+  { name: 'First National Bank (FNB)', branchCode: '250655' },
+  { name: 'Investec Bank', branchCode: '580105' },
+  { name: 'Nedbank', branchCode: '198765' },
+  { name: 'Standard Bank', branchCode: '051001' },
+  { name: 'TymeBank', branchCode: '678910' },
+];
+
+const agreementLabels = {
+  practitioner_sla: 'Practitioner SLA',
+  fee_schedule: 'Fee Schedule',
+  privacy_notice: 'Privacy Notice',
+  payment_mandate: 'Payment Mandate',
+};
+
+const FRONTEND_URL = process.env.EXPO_PUBLIC_FRONTEND_URL || 'https://sharuh-law-frontend.onrender.com';
 
 const Registration = ({ navigation }) => {
   const [formData, setFormData] = useState({
@@ -131,11 +158,13 @@ const Registration = ({ navigation }) => {
     id_document: null,
     registration_fee_pop: null,
     fnb_referral_plan: 'basic',
+    practitioner_service_package: 'matters',
+    service_access: ['new_cases'],
     fnb_mandate_account_holder: '',
     fnb_mandate_account_number: '',
     fnb_mandate_account_type: 'cheque',
-    fnb_mandate_branch_code: '250655',
-    fnb_mandate_bank_name: 'FNB',
+    fnb_mandate_branch_code: '',
+    fnb_mandate_bank_name: '',
     fnb_debit_mandate_accepted: false,
     engagement_form: null,
     client_id_document: null,
@@ -155,12 +184,42 @@ const Registration = ({ navigation }) => {
   const [openSelector, setOpenSelector] = useState(null);
   const filteredCourtGroups = filterGroups(courtGroups, courtSearch);
   const filteredExpertiseGroups = filterGroups(expertiseGroups, expertiseSearch);
+  const selectedServicePackage = practitionerServicePackages.find((item) => item.key === formData.practitioner_service_package) || practitionerServicePackages[0];
+  const selectedServiceAccess = formData.service_access || selectedServicePackage.services;
 
   const handleChange = (name, value) => {
     const nextValue = ['fnb_mandate_account_number', 'fnb_mandate_branch_code'].includes(name)
       ? String(value).replace(/\D/g, '')
       : value;
     setFormData({ ...formData, [name]: nextValue });
+  };
+
+  const handleBankChange = (bankName) => {
+    const bank = southAfricanBanks.find((item) => item.name === bankName);
+    setFormData((current) => ({
+      ...current,
+      fnb_mandate_bank_name: bank?.name || '',
+      fnb_mandate_branch_code: bank?.branchCode || '',
+    }));
+  };
+
+  const handleServicePackage = (packageKey) => {
+    const option = practitionerServicePackages.find((item) => item.key === packageKey);
+    if (!option) return;
+    setFormData((current) => ({
+      ...current,
+      practitioner_service_package: option.key,
+      service_access: option.services,
+      fnb_referral_plan: option.legacyPlan,
+    }));
+  };
+
+  const openAgreement = async (agreement = 'practitioner-sla') => {
+    try {
+      await Linking.openURL(`${FRONTEND_URL}/terms#${agreement}`);
+    } catch (error) {
+      Toast.show({ type: 'error', text1: 'Unable to open the agreement', text2: error.message });
+    }
   };
 
   const pickDocument = async (fieldName) => {
@@ -218,11 +277,21 @@ const Registration = ({ navigation }) => {
   const handleSubmit = async () => {
     try {
       // Validate required fields
-      if (!formData.name || !formData.email || !formData.password || !formData.password_confirmation) {
+      if (!formData.name.trim() || !formData.email.trim() || !formData.password || !formData.password_confirmation) {
         Toast.show({
           type: 'error',
           text1: 'Please fill in all required fields',
         });
+        return;
+      }
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+        Toast.show({ type: 'error', text1: 'Enter a valid email address' });
+        return;
+      }
+
+      if (formData.password.length < 6) {
+        Toast.show({ type: 'error', text1: 'Password must be at least 6 characters' });
         return;
       }
 
@@ -243,6 +312,31 @@ const Registration = ({ navigation }) => {
       }
 
       if (formData.role === 'lawyer') {
+        const requiredDocuments = [
+          ['admission_enrollment_order', 'Admission and Enrollment Order'],
+          ['good_standing_letter', 'Good Standing Letter'],
+          ['fidelity_fund_certificate', 'Fidelity Fund Certificate'],
+          ['id_document', 'Identity Document'],
+        ];
+        const missingDocument = requiredDocuments.find(([field]) => !formData[field]);
+        if (missingDocument) {
+          Toast.show({ type: 'error', text1: `Upload your ${missingDocument[1]}` });
+          return;
+        }
+
+        const requiredProfileFields = [
+          ['license_number', 'License number'],
+          ['phone_number', 'Phone number'],
+          ['practice_address', 'Practice address'],
+          ['experience_years', 'Years of experience'],
+          ['rate', 'Hourly rate'],
+        ];
+        const missingProfileField = requiredProfileFields.find(([field]) => !String(formData[field] || '').trim());
+        if (missingProfileField) {
+          Toast.show({ type: 'error', text1: `${missingProfileField[1]} is required` });
+          return;
+        }
+
         if (formData.preferred_court.length === 0) {
           Toast.show({
             type: 'error',
@@ -263,7 +357,8 @@ const Registration = ({ navigation }) => {
           !formData.fnb_mandate_account_holder ||
           !formData.fnb_mandate_account_number ||
           !formData.fnb_mandate_account_type ||
-          !formData.fnb_mandate_branch_code;
+          !formData.fnb_mandate_branch_code ||
+          !formData.fnb_mandate_bank_name;
 
         if (missingMandate) {
           Toast.show({
@@ -288,12 +383,23 @@ const Registration = ({ navigation }) => {
           });
           return;
         }
+      } else {
+        const requiredDocuments = [
+          ['engagement_form', 'Engagement Form'],
+          ['client_id_document', 'Identity Document'],
+          ['client_proof_of_address', 'Proof of Address'],
+        ];
+        const missingDocument = requiredDocuments.find(([field]) => !formData[field]);
+        if (missingDocument) {
+          Toast.show({ type: 'error', text1: `Upload your ${missingDocument[1]}` });
+          return;
+        }
       }
 
       const data = new FormData();
 
       for (const [key, value] of Object.entries(formData)) {
-        if (value === null || value === undefined) continue;
+        if (value === null || value === undefined || value === '') continue;
 
         if (value && typeof value === 'object' && 'uri' in value) {
           const uploadFile = await toUploadFile(value);
@@ -372,96 +478,107 @@ const Registration = ({ navigation }) => {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.formContainer}>
-          <Text style={styles.eyebrow}>New account</Text>
-          <Text style={styles.title}>Create Your Account</Text>
-
-        {/* Common Fields */}
-        <TextInput
-          style={styles.input}
-          placeholder="Email"
-          value={formData.email}
-          onChangeText={(value) => handleChange('email', value)}
-          keyboardType="email-address"
-          autoCapitalize="none"
-        />
-
-        <TextInput
-          style={styles.input}
-          placeholder="Password"
-          value={formData.password}
-          onChangeText={(value) => handleChange('password', value)}
-          secureTextEntry
-        />
-
-        <TextInput
-          style={styles.input}
-          placeholder="Confirm Password"
-          value={formData.password_confirmation}
-          onChangeText={(value) => handleChange('password_confirmation', value)}
-          secureTextEntry
-        />
-
-        <TextInput
-          style={styles.input}
-          placeholder="Full Name"
-          value={formData.name}
-          onChangeText={(value) => handleChange('name', value)}
-        />
-
-        <View style={styles.pickerContainer}>
-          <Text style={styles.label}>Register as:</Text>
-          <Picker
-            selectedValue={formData.role}
-            onValueChange={(value) => handleChange('role', value)}
-            style={styles.picker}
-          >
-            <Picker.Item label="Client" value="client" />
-            <Picker.Item label="Lawyer" value="lawyer" />
-          </Picker>
-        </View>
+          <Text style={styles.eyebrow}>Join the Legal Suise network</Text>
+          <Text style={styles.title}>Create your account</Text>
+          <Text style={styles.sectionTitle}>Account information</Text>
+          <Text style={styles.helperText}>Create your login and choose how you will use LEGAL SUISE.</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Email *"
+            value={formData.email}
+            onChangeText={(value) => handleChange('email', value)}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <PasswordInput
+            placeholder="Password *"
+            value={formData.password}
+            onChangeText={(value) => handleChange('password', value)}
+            wrapperStyle={styles.passwordWrapper}
+            inputStyle={styles.passwordField}
+            toggleStyle={styles.toggle}
+          />
+          <PasswordInput
+            placeholder="Confirm Password *"
+            value={formData.password_confirmation}
+            onChangeText={(value) => handleChange('password_confirmation', value)}
+            wrapperStyle={styles.passwordWrapper}
+            inputStyle={styles.passwordField}
+            toggleStyle={styles.toggle}
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="Full Name *"
+            value={formData.name}
+            onChangeText={(value) => handleChange('name', value)}
+          />
+          <View style={styles.pickerContainer}>
+            <Text style={styles.label}>Register as:</Text>
+            <Picker
+              selectedValue={formData.role}
+              onValueChange={(value) => handleChange('role', value)}
+              style={styles.picker}
+            >
+              <Picker.Item label="Client" value="client" />
+              <Picker.Item label="Practitioner" value="lawyer" />
+            </Picker>
+          </View>
 
         {/* Lawyer-specific fields */}
         {formData.role === 'lawyer' && (
           <>
-            <Text style={styles.sectionTitle}>Lawyer Information</Text>
+            <Text style={styles.sectionTitle}>Subscription and payment</Text>
+            <Text style={styles.helperText}>Choose your platform tier and provide the debit mandate details.</Text>
             <View style={styles.infoPanel}>
               <Text style={styles.infoTitle}>Practitioner subscription</Text>
               <Text style={styles.infoText}>
-                Select a platform tier and complete the payment mandate. Subscription fees do not guarantee work or a client mandate.
+                Choose the package you need. Any two-service combination is R2,000, and the full three-service package is R2,500. Subscription fees are payable under the Practitioner Agreement and do not guarantee work or a client mandate.
               </Text>
             </View>
-            <View style={styles.pickerContainer}>
-              <Text style={styles.label}>Referral package:</Text>
-              <Picker
-                selectedValue={formData.fnb_referral_plan}
-                onValueChange={(value) => handleChange('fnb_referral_plan', value)}
-                style={styles.picker}
-              >
-                {practitionerTiers.map((plan) => (
-                  <Picker.Item key={plan.value} label={plan.label} value={plan.value} />
-                ))}
-              </Picker>
+            {practitionerServicePackages.map((plan) => {
+              const selected = formData.practitioner_service_package === plan.key;
+              return (
+                <TouchableOpacity
+                  key={plan.key}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  style={[styles.packageOption, selected && styles.packageOptionSelected]}
+                  onPress={() => handleServicePackage(plan.key)}
+                >
+                  <View style={styles.packageOptionCopy}>
+                    <Text style={styles.packageOptionTitle}>{plan.label}</Text>
+                    <Text style={styles.packageOptionText}>{plan.summary}</Text>
+                  </View>
+                  <Text style={styles.packagePrice}>R{plan.price.toLocaleString()}</Text>
+                </TouchableOpacity>
+              );
+            })}
+            <View style={styles.packageSummaryPanel}>
+              <Text style={styles.packageSummaryTitle}>Selected package</Text>
+              <Text style={styles.packageSummaryText}>{selectedServicePackage.label} — R{selectedServicePackage.price.toLocaleString()}/month</Text>
+              <Text style={styles.packageSummaryText}>Services: {selectedServiceAccess.join(', ').replace(/_/g, ' ')}</Text>
             </View>
-            <Text style={styles.sectionTitle}>FNB Debit Mandate</Text>
+            <Text style={styles.sectionTitle}>Debit mandate</Text>
             <Text style={styles.infoText}>
-              Complete this mandate as part of registration. Admin will review it once with your POP and legal documents.
+              FNB processes the collection mandate, but you may provide the bank account you use. Enter your own bank details below to authorise lawful fees under the selected platform tier.
             </Text>
             <TextInput
               style={styles.input}
-              placeholder="Account Holder Name"
+              placeholder="Account Holder Name *"
               value={formData.fnb_mandate_account_holder}
               onChangeText={(value) => handleChange('fnb_mandate_account_holder', value)}
             />
             <TextInput
               style={styles.input}
-              placeholder="FNB Account Number"
+              placeholder="Your Account Number *"
               value={formData.fnb_mandate_account_number}
               onChangeText={(value) => handleChange('fnb_mandate_account_number', value)}
               keyboardType="number-pad"
               maxLength={12}
             />
             <View style={styles.pickerContainer}>
-              <Text style={styles.label}>Account Type:</Text>
+              <Text style={styles.label}>Account Type: *</Text>
               <Picker
                 selectedValue={formData.fnb_mandate_account_type}
                 onValueChange={(value) => handleChange('fnb_mandate_account_type', value)}
@@ -472,13 +589,24 @@ const Registration = ({ navigation }) => {
                 <Picker.Item label="Business" value="business" />
               </Picker>
             </View>
+            <View style={styles.pickerContainer}>
+              <Text style={styles.label}>Bank: *</Text>
+              <Picker
+                selectedValue={formData.fnb_mandate_bank_name}
+                onValueChange={handleBankChange}
+                style={styles.picker}
+              >
+                <Picker.Item label="Select your bank" value="" />
+                {southAfricanBanks.map((bank) => (
+                  <Picker.Item key={bank.name} label={bank.name} value={bank.name} />
+                ))}
+              </Picker>
+            </View>
             <TextInput
-              style={styles.input}
-              placeholder="Branch Code"
+              style={[styles.input, styles.readOnlyInput]}
+              placeholder="Universal Branch Code"
               value={formData.fnb_mandate_branch_code}
-              onChangeText={(value) => handleChange('fnb_mandate_branch_code', value)}
-              keyboardType="number-pad"
-              maxLength={6}
+              editable={false}
             />
             <TouchableOpacity
               style={styles.checkboxRow}
@@ -492,8 +620,14 @@ const Registration = ({ navigation }) => {
               </Text>
             </TouchableOpacity>
 
+            <Text style={styles.sectionTitle}>Agreements and compliance</Text>
+            <Text style={styles.helperText}>Review the terms and upload the documents needed to verify your practice.</Text>
             <View style={styles.infoPanel}>
-              <Text style={styles.infoTitle}>Practitioner agreement acceptance</Text>
+              <Text style={styles.infoTitle}>Read and accept the Practitioner Agreement</Text>
+              <Text style={styles.infoText}>Review the terms before accepting:</Text>
+              <TouchableOpacity onPress={() => openAgreement()}>
+                <Text style={styles.agreementLink}>Open the Practitioner SLA and current terms</Text>
+              </TouchableOpacity>
               {Object.keys(formData.agreement_acceptances).map((agreement) => (
                 <TouchableOpacity
                   key={agreement}
@@ -509,21 +643,63 @@ const Registration = ({ navigation }) => {
                   <View style={[styles.checkbox, formData.agreement_acceptances[agreement] && styles.checkboxChecked]}>
                     {formData.agreement_acceptances[agreement] ? <Text style={styles.checkboxTick}>OK</Text> : null}
                   </View>
-                  <Text style={styles.checkboxText}>I accept the current LEGAL SUISE {agreement.replaceAll('_', ' ')}.</Text>
+                  <View style={styles.agreementCopy}>
+                    <Text style={styles.checkboxText}>I accept the current LEGAL SUISE {agreementLabels[agreement]}.</Text>
+                    <TouchableOpacity onPress={() => openAgreement(agreement)}>
+                      <Text style={styles.agreementLink}>Read {agreementLabels[agreement]}</Text>
+                    </TouchableOpacity>
+                  </View>
                 </TouchableOpacity>
               ))}
             </View>
 
+            <View style={styles.infoPanelWarning}>
+              <Text style={styles.infoTitleWarning}>Pay the R250 registration fee by EFT</Text>
+              <Text style={styles.infoTextWarning}>After payment, upload your proof of payment below. The POP will be reviewed together with your practitioner application.</Text>
+            </View>
+            <Text style={styles.label}>R250 Registration Fee POP *</Text>
+            <TouchableOpacity style={styles.documentButton} onPress={() => pickDocument('registration_fee_pop')}>
+              <Text style={styles.documentButtonText}>
+                {formData.registration_fee_pop?.name || 'Upload POP for EFT registration fee'}
+              </Text>
+            </TouchableOpacity>
+            <Text style={styles.label}>Admission &amp; Enrollment Order *</Text>
+            <TouchableOpacity style={styles.documentButton} onPress={() => pickDocument('admission_enrollment_order')}>
+              <Text style={styles.documentButtonText}>
+                {formData.admission_enrollment_order?.name || 'Upload Admission & Enrollment Order'}
+              </Text>
+            </TouchableOpacity>
+            <Text style={styles.label}>Good Standing Letter *</Text>
+            <TouchableOpacity style={styles.documentButton} onPress={() => pickDocument('good_standing_letter')}>
+              <Text style={styles.documentButtonText}>
+                {formData.good_standing_letter?.name || 'Upload Good Standing Letter'}
+              </Text>
+            </TouchableOpacity>
+            <Text style={styles.label}>Fidelity Fund Certificate *</Text>
+            <TouchableOpacity style={styles.documentButton} onPress={() => pickDocument('fidelity_fund_certificate')}>
+              <Text style={styles.documentButtonText}>
+                {formData.fidelity_fund_certificate?.name || 'Upload Fidelity Fund Certificate'}
+              </Text>
+            </TouchableOpacity>
+            <Text style={styles.label}>Identity Document *</Text>
+            <TouchableOpacity style={styles.documentButton} onPress={() => pickDocument('id_document')}>
+              <Text style={styles.documentButtonText}>
+                {formData.id_document?.name || 'Upload Identity Document'}
+              </Text>
+            </TouchableOpacity>
+
+            <Text style={styles.sectionTitle}>Professional profile</Text>
+            <Text style={styles.helperText}>Add the details clients will use to understand your practice.</Text>
             <TextInput
               style={styles.input}
-              placeholder="License Number"
+              placeholder="License Number *"
               value={formData.license_number}
               onChangeText={(value) => handleChange('license_number', value)}
             />
 
             <TextInput
               style={styles.input}
-              placeholder="Phone Number"
+              placeholder="Phone Number *"
               value={formData.phone_number}
               onChangeText={(value) => handleChange('phone_number', value)}
               keyboardType="phone-pad"
@@ -531,14 +707,14 @@ const Registration = ({ navigation }) => {
 
             <TextInput
               style={styles.input}
-              placeholder="Practice Address"
+              placeholder="Practice Address *"
               value={formData.practice_address}
               onChangeText={(value) => handleChange('practice_address', value)}
             />
 
             <TextInput
               style={styles.input}
-              placeholder="Years of Experience"
+              placeholder="Years of Experience *"
               value={formData.experience_years}
               onChangeText={(value) => handleChange('experience_years', value)}
               keyboardType="number-pad"
@@ -546,13 +722,15 @@ const Registration = ({ navigation }) => {
 
             <TextInput
               style={styles.input}
-              placeholder="Hourly Rate (ZAR)"
+              placeholder="Hourly Rate (ZAR) *"
               value={formData.rate}
               onChangeText={(value) => handleChange('rate', value)}
               keyboardType="decimal-pad"
             />
 
-            <Text style={styles.sectionTitle}>Courts You Appear In</Text>
+            <Text style={styles.sectionTitle}>Practice areas</Text>
+            <Text style={styles.helperText}>Help clients find the right practitioner by selecting your courts and expertise.</Text>
+            <Text style={styles.label}>Courts you appear in *</Text>
             <TouchableOpacity
               style={styles.dropdownButton}
               onPress={() => setOpenSelector(openSelector === 'courts' ? null : 'courts')}
@@ -565,7 +743,19 @@ const Registration = ({ navigation }) => {
               </View>
             </TouchableOpacity>
             {formData.preferred_court.length > 0 && (
-              <Text style={styles.selectedSummary}>{formData.preferred_court.slice(0, 3).join(', ')}{formData.preferred_court.length > 3 ? ` +${formData.preferred_court.length - 3} more` : ''}</Text>
+              <View style={styles.chipContainer}>
+                {formData.preferred_court.map((court) => (
+                  <TouchableOpacity
+                    key={court}
+                    style={styles.selectionChip}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${court}`}
+                    onPress={() => toggleSelection('preferred_court', court)}
+                  >
+                    <Text style={styles.selectionChipText}>{court}  x</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             )}
             {openSelector === 'courts' && (
               <View style={styles.selectionPanel}>
@@ -575,6 +765,7 @@ const Registration = ({ navigation }) => {
                   value={courtSearch}
                   onChangeText={setCourtSearch}
                 />
+                {filteredCourtGroups.length === 0 && <Text style={styles.helperText}>No matches found.</Text>}
                 {filteredCourtGroups.map((group) => (
                   <View key={group.category} style={styles.selectionGroup}>
                     <Text style={styles.groupTitle}>{group.category}</Text>
@@ -595,7 +786,7 @@ const Registration = ({ navigation }) => {
               </View>
             )}
 
-            <Text style={styles.sectionTitle}>Areas of Expertise</Text>
+            <Text style={styles.label}>Areas of expertise *</Text>
             <TouchableOpacity
               style={styles.dropdownButton}
               onPress={() => setOpenSelector(openSelector === 'expertise' ? null : 'expertise')}
@@ -608,7 +799,19 @@ const Registration = ({ navigation }) => {
               </View>
             </TouchableOpacity>
             {formData.areas_of_expertise.length > 0 && (
-              <Text style={styles.selectedSummary}>{formData.areas_of_expertise.slice(0, 3).join(', ')}{formData.areas_of_expertise.length > 3 ? ` +${formData.areas_of_expertise.length - 3} more` : ''}</Text>
+              <View style={styles.chipContainer}>
+                {formData.areas_of_expertise.map((area) => (
+                  <TouchableOpacity
+                    key={area}
+                    style={styles.selectionChip}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${area}`}
+                    onPress={() => toggleSelection('areas_of_expertise', area)}
+                  >
+                    <Text style={styles.selectionChipText}>{area}  x</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             )}
             {openSelector === 'expertise' && (
               <View style={styles.selectionPanel}>
@@ -618,6 +821,7 @@ const Registration = ({ navigation }) => {
                   value={expertiseSearch}
                   onChangeText={setExpertiseSearch}
                 />
+                {filteredExpertiseGroups.length === 0 && <Text style={styles.helperText}>No matches found.</Text>}
                 {filteredExpertiseGroups.map((group) => (
                   <View key={group.category} style={styles.selectionGroup}>
                     <Text style={styles.groupTitle}>{group.category}</Text>
@@ -638,81 +842,41 @@ const Registration = ({ navigation }) => {
               </View>
             )}
 
-            <Text style={styles.sectionTitle}>Legal Documents</Text>
-            <TouchableOpacity
-              style={styles.documentButton}
-              onPress={() => pickDocument('registration_fee_pop')}
-            >
-              <Text style={styles.documentButtonText}>
-                {formData.registration_fee_pop ? 'POP for registration fee selected' : 'Upload POP for EFT registration fee'}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.documentButton}
-              onPress={() => pickDocument('admission_enrollment_order')}
-            >
-              <Text style={styles.documentButtonText}>
-                {formData.admission_enrollment_order ? '✓ Admission Order Selected' : 'Upload Admission & Enrollment Order'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.documentButton}
-              onPress={() => pickDocument('good_standing_letter')}
-            >
-              <Text style={styles.documentButtonText}>
-                {formData.good_standing_letter ? '✓ Standing Letter Selected' : 'Upload Good Standing Letter'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.documentButton}
-              onPress={() => pickDocument('fidelity_fund_certificate')}
-            >
-              <Text style={styles.documentButtonText}>
-                {formData.fidelity_fund_certificate ? '✓ Fidelity Certificate Selected' : 'Upload Fidelity Fund Certificate'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.documentButton}
-              onPress={() => pickDocument('id_document')}
-            >
-              <Text style={styles.documentButtonText}>
-                {formData.id_document ? '✓ ID Document Selected' : 'Upload Identity Document'}
-              </Text>
-            </TouchableOpacity>
           </>
         )}
 
         {/* Client-specific fields */}
         {formData.role === 'client' && (
           <>
-            <Text style={styles.sectionTitle}>Client Documents</Text>
+            <Text style={styles.sectionTitle}>Verification documents</Text>
+            <Text style={styles.helperText}>Upload the documents needed to complete your client profile.</Text>
+            <Text style={styles.label}>Engagement Form *</Text>
             <TouchableOpacity
               style={styles.documentButton}
               onPress={() => pickDocument('engagement_form')}
             >
               <Text style={styles.documentButtonText}>
-                {formData.engagement_form ? '✓ Engagement Form Selected' : 'Upload Engagement Form'}
+                {formData.engagement_form?.name || 'Upload Engagement Form'}
               </Text>
             </TouchableOpacity>
 
+            <Text style={styles.label}>Identity Document *</Text>
             <TouchableOpacity
               style={styles.documentButton}
               onPress={() => pickDocument('client_id_document')}
             >
               <Text style={styles.documentButtonText}>
-                {formData.client_id_document ? '✓ ID Document Selected' : 'Upload Identity Document'}
+                {formData.client_id_document?.name || 'Upload Identity Document'}
               </Text>
             </TouchableOpacity>
 
+            <Text style={styles.label}>Proof of Address *</Text>
             <TouchableOpacity
               style={styles.documentButton}
               onPress={() => pickDocument('client_proof_of_address')}
             >
               <Text style={styles.documentButtonText}>
-                {formData.client_proof_of_address ? '✓ Proof of Address Selected' : 'Upload Proof of Address'}
+                {formData.client_proof_of_address?.name || 'Upload Proof of Address'}
               </Text>
             </TouchableOpacity>
           </>
@@ -776,6 +940,13 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     color: '#1a1a1a',
   },
+  helperText: {
+    color: '#6b7280',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: -6,
+    marginBottom: 12,
+  },
   input: {
     borderWidth: 1,
     borderColor: '#ddd',
@@ -786,6 +957,24 @@ const styles = StyleSheet.create({
     fontSize: 14,
     backgroundColor: '#f9f9f9',
   },
+  readOnlyInput: {
+    color: '#6b7280',
+    backgroundColor: '#f3f4f6',
+  },
+  passwordWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#ddd',
+    paddingHorizontal: 12,
+    paddingVertical: 0,
+    marginBottom: 15,
+    borderRadius: 8,
+    backgroundColor: '#f9f9f9',
+    minHeight: 46,
+  },
+  passwordField: { color: '#111827', fontSize: 14, paddingVertical: 0 },
+  toggle: { paddingLeft: 12, paddingVertical: 8 },
   pickerContainer: {
     borderWidth: 1,
     borderColor: '#ddd',
@@ -837,6 +1026,35 @@ const styles = StyleSheet.create({
     color: '#166534',
     fontSize: 13,
     lineHeight: 19,
+  },
+  infoPanelWarning: {
+    backgroundColor: '#fffbeb',
+    borderColor: '#fde68a',
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 15,
+  },
+  infoTitleWarning: {
+    color: '#92400e',
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  infoTextWarning: {
+    color: '#92400e',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  agreementLink: {
+    color: '#047857',
+    fontSize: 13,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+    marginTop: 5,
+    marginBottom: 10,
+  },
+  agreementCopy: {
+    flex: 1,
   },
   checkboxRow: {
     flexDirection: 'row',
@@ -908,11 +1126,75 @@ const styles = StyleSheet.create({
     fontSize: 24,
     lineHeight: 24,
   },
-  selectedSummary: {
-    color: '#4b5563',
+  chipContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginBottom: 10,
+  },
+  selectionChip: {
+    borderRadius: 6,
+    backgroundColor: '#fef3c7',
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  selectionChipText: {
+    color: '#78350f',
+    fontSize: 12,
+  },
+  packageSummaryPanel: {
+    borderWidth: 1,
+    borderColor: '#d1fae5',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+    backgroundColor: '#ecfdf5',
+  },
+  packageSummaryTitle: {
+    color: '#065f46',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  packageSummaryText: {
+    color: '#047857',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  packageOption: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 9,
+    backgroundColor: '#fff',
+  },
+  packageOptionSelected: {
+    borderColor: '#059669',
+    backgroundColor: '#ecfdf5',
+  },
+  packageOptionCopy: {
+    flex: 1,
+  },
+  packageOptionTitle: {
+    color: '#1f2937',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  packageOptionText: {
+    color: '#6b7280',
     fontSize: 12,
     lineHeight: 18,
-    marginBottom: 10,
+  },
+  packagePrice: {
+    color: '#047857',
+    fontSize: 13,
+    fontWeight: '800',
+    marginLeft: 8,
   },
   selectionPanel: {
     borderWidth: 1,

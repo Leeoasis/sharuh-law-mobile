@@ -11,6 +11,7 @@ import Contact from '../components/landingSite/Contact';
 // Auth Screens
 import Login from '../components/auth/Login';
 import Registration from '../components/auth/Registration';
+import PasswordReset from '../components/auth/PasswordReset';
 import PayRegistration from '../components/auth/PayRegistration';
 import PendingApproval from '../components/auth/PendingApproval';
 
@@ -42,7 +43,10 @@ export default function AppNavigator() {
   const lawyerHasRegistrationPayment = hasLawyerRegistrationPayment(user);
 
   return (
-    <NavigationContainer>
+    <NavigationContainer linking={{
+      prefixes: ['legal-suise://'],
+      config: { screens: { PasswordReset: 'password-reset' } },
+    }}>
       <Stack.Navigator
         screenOptions={{
           headerShown: false,
@@ -55,11 +59,13 @@ export default function AppNavigator() {
             <Stack.Screen name="Contact" component={Contact} />
             <Stack.Screen name="Login" component={Login} />
             <Stack.Screen name="Registration" component={Registration} />
+            <Stack.Screen name="PasswordReset" component={PasswordReset} />
             <Stack.Screen name="PayRegistration" component={PayRegistration} />
             <Stack.Screen name="PendingApproval" component={PendingApproval} />
           </>
         ) : (
           <>
+            <Stack.Screen name="PasswordReset" component={PasswordReset} />
             {user?.role === 'admin' && (
               <Stack.Screen name="AdminDashboard" component={AdminDashboard} />
             )}

@@ -4,6 +4,7 @@ import { useDispatch } from 'react-redux';
 import { fetchlogin } from '../../redux/auth/loginSlice';
 import Toast from 'react-native-toast-message';
 import AppTopBar from '../common/AppTopBar';
+import PasswordInput from './PasswordInput';
 
 const hasLawyerRegistrationPayment = (user) => {
   if (!user) return false;
@@ -107,18 +108,22 @@ const Login = ({ navigation }) => {
           autoCapitalize="none"
         />
 
-        <TextInput
-          style={styles.input}
+        <PasswordInput
           placeholder="Password"
           value={formData.password}
           onChangeText={(value) => handleChange('password', value)}
-          secureTextEntry
+          wrapperStyle={styles.passwordWrapper}
+          inputStyle={styles.passwordField}
+          toggleStyle={styles.toggle}
         />
 
         <TouchableOpacity style={styles.button} onPress={handleSubmit}>
           <Text style={styles.buttonText}>Login</Text>
         </TouchableOpacity>
 
+        <TouchableOpacity onPress={() => navigation.navigate('PasswordReset')}>
+          <Text style={[styles.link, styles.forgotLink]}>Forgot password?</Text>
+        </TouchableOpacity>
         <TouchableOpacity onPress={() => navigation.navigate('Registration')}>
           <Text style={styles.link}>Don't have an account? Register</Text>
         </TouchableOpacity>
@@ -177,6 +182,19 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     marginBottom: 16,
   },
+  passwordWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    borderRadius: 4,
+    backgroundColor: '#fff',
+    paddingHorizontal: 12,
+    height: 46,
+    marginBottom: 16,
+  },
+  passwordField: { color: '#111827', fontSize: 14, paddingVertical: 0 },
+  toggle: { paddingLeft: 12, paddingVertical: 8 },
   button: {
     backgroundColor: '#2563eb',
     padding: 12,
@@ -192,6 +210,7 @@ const styles = StyleSheet.create({
     color: '#2563eb',
     textAlign: 'center',
   },
+  forgotLink: { marginBottom: 14 },
 });
 
 export default Login;
