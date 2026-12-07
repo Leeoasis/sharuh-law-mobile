@@ -41,6 +41,7 @@ import {
   updateCase,
 } from '../../redux/features/caseSlice';
 import { updateFnbCollectionPlan } from '../../redux/features/depositSlice';
+import { setAuth } from '../../redux/auth/authSlice';
 import { subscribeToNotifications } from '../../services/notifications';
 import MatterHub, { QuotationInbox } from '../matters/MatterHub';
 import VirtualOfficeHub from '../office/VirtualOfficeHub';
@@ -283,11 +284,12 @@ function CaseCard({ item, actions }) {
   );
 }
 
-function ProfilePanel({ profile, role, onSave, saving }) {
+function ProfilePanel({ profile, role, onSave, saving, onChangePassword, passwordSaving }) {
   const [form, setForm] = useState({});
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', password: '', confirmation: '' });
   useEffect(() => {
     setForm({
-      name: profile.name || '', email: profile.email || '', password: '',
+      name: profile.name || '', email: profile.email || '',
       preferred_language: profile.preferred_language || '', budget: profile.budget || '',
       license_number: profile.license_number || '', areas_of_expertise: profile.areas_of_expertise || profile.specializations || '',
       experience_years: profile.experience_years || '', rate: profile.rate || '',
@@ -295,24 +297,41 @@ function ProfilePanel({ profile, role, onSave, saving }) {
     });
   }, [profile]);
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
+  const setPassword = (key) => (value) => setPasswordForm((current) => ({ ...current, [key]: value }));
   return (
     <View>
-      <Text style={styles.sectionTitle}>Profile</Text>
-      <Field label="Name" value={form.name} onChangeText={set('name')} />
-      <Field label="Email" value={form.email} onChangeText={set('email')} keyboardType="email-address" />
-      <Field label="Phone" value={form.phone_number} onChangeText={set('phone_number')} keyboardType="phone-pad" />
-      <Field label="New password (optional)" value={form.password} onChangeText={set('password')} secureTextEntry />
-      {role === 'client' && <>
-        <Field label="Preferred language" value={form.preferred_language} onChangeText={set('preferred_language')} />
-        <Field label="Budget" value={form.budget} onChangeText={set('budget')} keyboardType="numeric" />
-      </>}
-      {role === 'lawyer' && <>
-        <Field label="License number" value={form.license_number} onChangeText={set('license_number')} />
-        <Field label="Areas of expertise" value={form.areas_of_expertise} onChangeText={set('areas_of_expertise')} />
-        <Field label="Experience (years)" value={form.experience_years} onChangeText={set('experience_years')} keyboardType="numeric" />
-        <Field label="Rate" value={form.rate} onChangeText={set('rate')} keyboardType="numeric" />
-      </>}
-      <Button title={saving ? 'Saving…' : 'Save profile'} disabled={saving} onPress={() => onSave(form)} />
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Profile</Text>
+        <Field label="Name" value={form.name} onChangeText={set('name')} />
+        <Field label="Email" value={form.email} onChangeText={set('email')} keyboardType="email-address" />
+        <Field label="Phone" value={form.phone_number} onChangeText={set('phone_number')} keyboardType="phone-pad" />
+        {role === 'client' && <>
+          <Field label="Preferred language" value={form.preferred_language} onChangeText={set('preferred_language')} />
+          <Field label="Budget" value={form.budget} onChangeText={set('budget')} keyboardType="numeric" />
+        </>}
+        {role === 'lawyer' && <>
+          <Field label="License number" value={form.license_number} onChangeText={set('license_number')} />
+          <Field label="Areas of expertise" value={form.areas_of_expertise} onChangeText={set('areas_of_expertise')} />
+          <Field label="Experience (years)" value={form.experience_years} onChangeText={set('experience_years')} keyboardType="numeric" />
+          <Field label="Rate" value={form.rate} onChangeText={set('rate')} keyboardType="numeric" />
+        </>}
+        <Button title={saving ? 'Saving…' : 'Save profile'} disabled={saving} onPress={() => onSave(form)} />
+      </View>
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Change password</Text>
+        <Text style={styles.body}>Confirm your current password before choosing a new one.</Text>
+        <Field label="Current password" value={passwordForm.currentPassword} onChangeText={setPassword('currentPassword')} secureTextEntry />
+        <Field label="New password" value={passwordForm.password} onChangeText={setPassword('password')} secureTextEntry />
+        <Field label="Confirm new password" value={passwordForm.confirmation} onChangeText={setPassword('confirmation')} secureTextEntry />
+        <Button
+          title={passwordSaving ? 'Changing password…' : 'Change password'}
+          disabled={passwordSaving}
+          onPress={async () => {
+            const changed = await onChangePassword(passwordForm);
+            if (changed) setPasswordForm({ currentPassword: '', password: '', confirmation: '' });
+          }}
+        />
+      </View>
     </View>
   );
 }
@@ -650,6 +669,7 @@ export default function DashboardScreen({ role }) {
   const { cases, availableCases, loading: caseLoading, error: caseError } = useSelector((state) => state.cases);
   const [tab, setTab] = useState(tabsByRole[role][0]);
   const [refreshing, setRefreshing] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
   const [feeCase, setFeeCase] = useState(null);
   const [collectionPlan, setCollectionPlan] = useState('basic');
   const [matterToOpen, setMatterToOpen] = useState(null);
@@ -700,10 +720,46 @@ export default function DashboardScreen({ role }) {
   }, [dispatch, userId]);
 
   const refresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
-  const saveProfile = async (form) => {
+  const saveProfile = useCallback(async (form) => {
     try { await dispatch(updateProfile({ id: userId, profileData: { user: form } })).unwrap(); showSuccess('Profile updated'); }
     catch (error) { showError(error); }
-  };
+  }, [dispatch, userId]);
+  const changePassword = useCallback(async (form) => {
+    if (!form.currentPassword) {
+      showError('Enter your current password');
+      return false;
+    }
+    if (form.password.length < 6) {
+      showError('New password must be at least 6 characters');
+      return false;
+    }
+    if (form.password !== form.confirmation) {
+      showError('New passwords do not match');
+      return false;
+    }
+
+    setPasswordSaving(true);
+    try {
+      const response = await axiosInstance.put('/signup', {
+        user: {
+          current_password: form.currentPassword,
+          password: form.password,
+          password_confirmation: form.confirmation,
+        },
+      });
+      const authorization = response.headers?.authorization || response.headers?.Authorization;
+      const token = authorization?.replace(/^Bearer\s+/i, '') || response.data?.token;
+      if (token && authUser) dispatch(setAuth({ user: authUser, token }));
+      showSuccess(response.data?.message || 'Password changed successfully');
+      return true;
+    } catch (error) {
+      const message = error.response?.data?.error || error.response?.data?.message || error.message || 'Unable to change password';
+      showError(Array.isArray(message) ? message.join(', ') : message);
+      return false;
+    } finally {
+      setPasswordSaving(false);
+    }
+  }, [authUser, dispatch]);
   const confirmAccept = async (method) => {
     try {
       await dispatch(acceptCase({ caseId: feeCase.id, lawyerId: userId, platform_fee_method: method })).unwrap();
@@ -836,9 +892,9 @@ export default function DashboardScreen({ role }) {
         } catch (error) { showError(error.response?.data?.error || error.message); }
       }}
     />;
-    if (tab === 'Profile') return <ProfilePanel profile={profile} role={role} onSave={saveProfile} saving={userLoading} />;
+    if (tab === 'Profile') return <ProfilePanel profile={profile} role={role} onSave={saveProfile} saving={userLoading} onChangePassword={changePassword} passwordSaving={passwordSaving} />;
     return null;
-  }, [authUser, availableCases, availableTabs, caseLoading, cases, clients, collectionPlan, dispatch, lawyers, load, matterToOpen, notifications, profile, role, tab, userId, userLoading]);
+  }, [authUser, availableCases, availableTabs, caseLoading, cases, changePassword, clients, collectionPlan, dispatch, lawyers, load, matterToOpen, notifications, passwordSaving, profile, role, saveProfile, tab, userId, userLoading]);
 
   return <View style={styles.screen}>
     <View style={styles.header}>
