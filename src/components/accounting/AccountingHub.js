@@ -195,6 +195,7 @@ export default function AccountingHub() {
   const [section, setSection] = useState('Overview');
   const [billingKind, setBillingKind] = useState('invoice');
   const [busy, setBusy] = useState(false);
+  const [busyMessage, setBusyMessage] = useState(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [bookId, setBookId] = useState('');
@@ -249,9 +250,10 @@ export default function AccountingHub() {
     return () => { active = false; };
   }, []);
 
-  const act = useCallback(async (operation) => {
+  const act = useCallback(async (operation, message = null) => {
     if (busy) return;
     setBusy(true);
+    setBusyMessage(message);
     setError('');
     try {
       await operation();
@@ -260,6 +262,7 @@ export default function AccountingHub() {
       setError(apiError(failure));
     } finally {
       setBusy(false);
+      setBusyMessage(null);
     }
   }, [busy, refresh]);
 
@@ -281,12 +284,15 @@ export default function AccountingHub() {
   const filteredContacts = useMemo(() => (data?.contacts || []).filter((contact) =>
     [contact.name, contact.email, contact.phone, contact.kind].some((value) => String(value || '').toLowerCase().includes(query.toLowerCase()))), [data, query]);
 
-  const requireConfirm = async (title, message, callback) => {
+  const requireConfirm = async (title, message, callback, busyMessage) => {
     if (!(await confirmAction(title, message))) return;
-    await act(callback);
+    await act(callback, busyMessage);
   };
 
   const switchBook = async (id) => {
+    if (busy || String(data?.book?.id) === String(id)) return;
+    const selectedBook = data?.books?.find((book) => String(book.id) === String(id));
+    setBusyMessage(selectedBook ? `Opening ${selectedBook.name}…` : 'Opening practice book…');
     setBusy(true); setError(''); setSection('Overview'); setSelectedInvoiceId(null);
     try {
       const selected = await refresh(id);
@@ -295,6 +301,7 @@ export default function AccountingHub() {
       setError(apiError(failure));
     } finally {
       setBusy(false);
+      setBusyMessage(null);
     }
   };
 
@@ -935,6 +942,7 @@ export default function AccountingHub() {
           setMigrationPreview(response.data);
           await refresh();
         },
+        'Importing records…',
       )} />}
       {canWrite && migrationPreview.status === 'committed' && <ActionButton label="Rollback import" tone="danger" disabled={busy} onPress={() => requireConfirm(
         'Rollback migration import?',
@@ -1064,7 +1072,7 @@ export default function AccountingHub() {
       </Pressable>)}
     </ScrollView>
     {error ? <View style={styles.globalError}><Text accessibilityRole="alert" style={styles.error}>{error}</Text><ActionButton label="Retry" secondary onPress={() => act(() => refresh())} /></View> : null}
-    {busy && <View style={styles.busy}><ActivityIndicator size="small" color="#0f2c52" /><Text style={styles.muted}>Updating accounting records…</Text></View>}
+    {busy && <View style={styles.busy} accessibilityLiveRegion="polite"><ActivityIndicator size="small" color="#0f2c52" /><Text style={styles.muted}>{busyMessage || 'Updating accounting records…'}</Text></View>}
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       {content()}
       <Text style={styles.footer}>Accounting data is provided by your practice book. Confirm actual amounts and references before recording financial activity.</Text>
