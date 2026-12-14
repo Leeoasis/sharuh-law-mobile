@@ -214,7 +214,8 @@ function OfficeTeam({ office, refresh, setError, busy, setBusy }) {
             <Text style={styles.body}>{person.name}{person.id === office.owner_id ? ' · Owner' : ''}</Text>
             <Text style={styles.meta}>{person.email}</Text>
           </View>
-          {office.owner && person.id !== office.owner_id && <Button title="Remove access" danger disabled={busy} onPress={() => Alert.alert('Remove office access?', person.email, [
+          {office.owner && person.managed_by_practice && <Text style={styles.meta}>Managed in Practice Team</Text>}
+          {office.owner && person.id !== office.owner_id && !person.managed_by_practice && <Button title="Remove access" danger disabled={busy} onPress={() => Alert.alert('Remove office access?', person.email, [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Remove', style: 'destructive', onPress: () => perform(() => api.delete(`/api/offices/${office.id}/members/${person.id}`)) },
           ])} />}

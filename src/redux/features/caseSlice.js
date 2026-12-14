@@ -42,13 +42,13 @@ export const unassignCase = createAsyncThunk('case/unassign', async ({ caseId, a
   catch (error) { return reject(error, rejectWithValue); }
 });
 
-const initialState = { cases: [], availableCases: [], loading: false, error: null };
+const initialState = { cases: [], adminCases: [], availableCases: [], loading: false, error: null };
 const caseSlice = createSlice({
   name: 'case', initialState,
   reducers: { resetCases: () => initialState },
   extraReducers: (builder) => builder
     .addCase(fetchCases.fulfilled, (state, action) => { state.cases = action.payload; })
-    .addCase(fetchAdminCases.fulfilled, (state, action) => { state.cases = action.payload; })
+    .addCase(fetchAdminCases.fulfilled, (state, action) => { state.adminCases = action.payload; })
     .addCase(fetchAvailableCases.fulfilled, (state, action) => { state.availableCases = action.payload; })
     .addCase(createCase.fulfilled, (state, action) => { state.cases.push(action.payload); })
     .addCase(updateCase.fulfilled, (state, action) => {
@@ -63,8 +63,8 @@ const caseSlice = createSlice({
       state.cases.push(action.payload);
     })
     .addCase(unassignCase.fulfilled, (state, action) => {
-      const index = state.cases.findIndex((item) => item.id === action.payload.id);
-      if (index >= 0) state.cases[index] = action.payload;
+      const index = state.adminCases.findIndex((item) => item.id === action.payload.id);
+      if (index >= 0) state.adminCases[index] = action.payload;
     })
     .addMatcher(
       (action) => action.type.startsWith('case/') && action.type.endsWith('/pending'),

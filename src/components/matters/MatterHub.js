@@ -84,7 +84,7 @@ function Empty({ children }) {
   return <Text style={styles.empty}>{children}</Text>;
 }
 
-export default function MatterHub({ user, initialMatterId }) {
+export default function MatterHub({ user, initialMatterId, practice }) {
   const [matters, setMatters] = useState([]);
   const [services, setServices] = useState([]);
   const [selectedId, setSelectedId] = useState('');
@@ -128,7 +128,7 @@ export default function MatterHub({ user, initialMatterId }) {
       setMessages([]);
       return;
     }
-    const response = await api.get(`/cases/${id}/workspace`);
+    const response = await api.get(`/cases/${id}/workspace`, practice ? { params: { workspace: 'practice' } } : undefined);
     setWorkspace(response.data);
     setNextAction(response.data.matter.next_action || '');
     if (user.role !== 'admin') {
@@ -137,7 +137,7 @@ export default function MatterHub({ user, initialMatterId }) {
     } else {
       setMessages([]);
     }
-  }, [user.role]);
+  }, [practice, user.role]);
 
   const refresh = useCallback(async () => {
     setError('');

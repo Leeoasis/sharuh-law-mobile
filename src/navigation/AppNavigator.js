@@ -14,11 +14,13 @@ import Registration from '../components/auth/Registration';
 import PasswordReset from '../components/auth/PasswordReset';
 import PayRegistration from '../components/auth/PayRegistration';
 import PendingApproval from '../components/auth/PendingApproval';
+import WorkspaceChooser from '../components/auth/WorkspaceChooser';
 
 // Dashboard Screens
 import AdminDashboard from '../components/dashboards/AdminDashboard';
 import ClientDashboard from '../components/dashboards/ClientDashboard';
 import LawyerDashboard from '../components/dashboards/LawyerDashboard';
+import PracticeDashboard from '../components/dashboards/PracticeDashboard';
 
 const Stack = createStackNavigator();
 
@@ -65,6 +67,12 @@ export default function AppNavigator() {
           </>
         ) : (
           <>
+            {user?.role === 'admin' && user?.practice_workspace && (
+              <Stack.Screen name="WorkspaceChooser" component={WorkspaceChooser} />
+            )}
+            {user?.practice_workspace && ['admin', 'practice_staff'].includes(user?.role) && (
+              <Stack.Screen name="PracticeDashboard" component={PracticeDashboard} />
+            )}
             <Stack.Screen name="PasswordReset" component={PasswordReset} />
             {user?.role === 'admin' && (
               <Stack.Screen name="AdminDashboard" component={AdminDashboard} />

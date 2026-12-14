@@ -62,7 +62,12 @@ const Login = ({ navigation }) => {
 
       // Role-based routing
       if (user.role === 'admin') {
-        navigation.navigate('AdminDashboard');
+        navigation.navigate(user.practice_workspace ? 'WorkspaceChooser' : 'AdminDashboard');
+        return;
+      }
+
+      if (user.role === 'practice_staff') {
+        navigation.navigate('PracticeDashboard');
         return;
       }
 

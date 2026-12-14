@@ -144,6 +144,9 @@ const Registration = ({ navigation }) => {
     password: '',
     password_confirmation: '',
     name: '',
+    account_type: 'client',
+    practice_name: '',
+    people_count: '',
     role: 'client',
     phone_number: '',
     practice_address: '',
@@ -191,6 +194,14 @@ const Registration = ({ navigation }) => {
     const nextValue = ['fnb_mandate_account_number', 'fnb_mandate_branch_code'].includes(name)
       ? String(value).replace(/\D/g, '')
       : value;
+    if (name === 'account_type') {
+      setFormData((current) => ({
+        ...current,
+        account_type: value,
+        role: value === 'client' ? 'client' : 'lawyer',
+      }));
+      return;
+    }
     setFormData({ ...formData, [name]: nextValue });
   };
 
@@ -303,6 +314,18 @@ const Registration = ({ navigation }) => {
         return;
       }
 
+      if (formData.account_type === 'practice') {
+        const peopleCount = Number(formData.people_count);
+        if (!formData.practice_name.trim()) {
+          Toast.show({ type: 'error', text1: 'Enter your practice name' });
+          return;
+        }
+        if (!Number.isInteger(peopleCount) || peopleCount < 1) {
+          Toast.show({ type: 'error', text1: 'Enter a valid number of people in the practice' });
+          return;
+        }
+      }
+
       if (formData.role === 'lawyer' && !formData.registration_fee_pop) {
         Toast.show({
           type: 'error',
@@ -399,6 +422,13 @@ const Registration = ({ navigation }) => {
       const data = new FormData();
 
       for (const [key, value] of Object.entries(formData)) {
+        if (key === 'account_type') {
+          data.append('user[practice_account]', String(formData.account_type === 'practice'));
+          continue;
+        }
+        if (['practice_name', 'people_count'].includes(key) && formData.account_type !== 'practice') {
+          continue;
+        }
         if (value === null || value === undefined || value === '') continue;
 
         if (value && typeof value === 'object' && 'uri' in value) {
@@ -509,21 +539,40 @@ const Registration = ({ navigation }) => {
           />
           <TextInput
             style={styles.input}
-            placeholder="Full Name *"
+            placeholder={formData.account_type === 'practice' ? 'Sole proprietor / registering practitioner name *' : 'Full Name *'}
             value={formData.name}
             onChangeText={(value) => handleChange('name', value)}
           />
           <View style={styles.pickerContainer}>
             <Text style={styles.label}>Register as:</Text>
             <Picker
-              selectedValue={formData.role}
-              onValueChange={(value) => handleChange('role', value)}
+              selectedValue={formData.account_type}
+              onValueChange={(value) => handleChange('account_type', value)}
               style={styles.picker}
             >
               <Picker.Item label="Client" value="client" />
-              <Picker.Item label="Practitioner" value="lawyer" />
+              <Picker.Item label="Individual practitioner" value="practitioner" />
+              <Picker.Item label="Practice / law firm" value="practice" />
             </Picker>
           </View>
+          {formData.account_type === 'practice' && (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="Practice name *"
+                value={formData.practice_name}
+                onChangeText={(value) => handleChange('practice_name', value)}
+                maxLength={200}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="How many people are in the practice? *"
+                value={formData.people_count}
+                onChangeText={(value) => handleChange('people_count', value)}
+                keyboardType="number-pad"
+              />
+            </>
+          )}
 
         {/* Lawyer-specific fields */}
         {formData.role === 'lawyer' && (

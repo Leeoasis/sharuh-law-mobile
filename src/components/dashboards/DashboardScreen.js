@@ -48,6 +48,7 @@ import VirtualOfficeHub from '../office/VirtualOfficeHub';
 import MarketplaceSettings from '../admin/MarketplaceSettings';
 import PractitionerProfileEditor from '../lawyer/PractitionerProfileEditor';
 import AccountingHub from '../accounting/AccountingHub';
+import PracticeTeam from './PracticeTeam';
 
 const COURTS = [
   'CCMA/Bargaining Council (Arbitration)',
@@ -80,13 +81,14 @@ const tabsByRole = {
 };
 const lawyerTabsByPackage = {
   matters: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Calendar', 'Messages', 'Notifications', 'Billing', 'Practice Profile', 'Profile'],
-  virtual_office: ['Home', 'Messages', 'Calendar', 'Notifications', 'Virtual Office', 'Billing', 'Practice Profile', 'Profile'],
+  virtual_office: ['Home', 'Calendar', 'Notifications', 'Virtual Office', 'Billing', 'Practice Profile', 'Profile'],
   accounting: ['Home', 'Notifications', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
   matters_virtual_office: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Calendar', 'Messages', 'Notifications', 'Virtual Office', 'Billing', 'Practice Profile', 'Profile'],
   matters_accounting: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Calendar', 'Messages', 'Notifications', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
-  virtual_office_accounting: ['Home', 'Messages', 'Calendar', 'Notifications', 'Virtual Office', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
+  virtual_office_accounting: ['Home', 'Calendar', 'Notifications', 'Virtual Office', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
   all_three: ['Home', 'Matters', 'Quotation Requests', 'My Cases', 'Available', 'Clients', 'Calendar', 'Messages', 'Notifications', 'Virtual Office', 'Virtual Accountant', 'Billing', 'Practice Profile', 'Profile'],
 };
+const LEGACY_MODULES = ['matters', 'virtual_office', 'accounting'];
 
 const showError = (error) => Toast.show({ type: 'error', text1: String(error || 'Something went wrong') });
 const showSuccess = (text1) => Toast.show({ type: 'success', text1 });
@@ -138,7 +140,7 @@ function StatCard({ label, value, tone = 'neutral' }) {
   );
 }
 
-function DashboardOverview({ role, profile, cases, availableCases, lawyers, notifications }) {
+function DashboardOverview({ role, profile, cases, availableCases, lawyers, notifications, canUseMatters }) {
   const claimedCases = cases.filter((item) => item.status === 'claimed' || item.status === 'accepted');
   const openCases = cases.filter((item) => item.status === 'open');
   const pendingLawyers = lawyers.filter((item) => item.approved == null || item.approved === false);
@@ -161,8 +163,10 @@ function DashboardOverview({ role, profile, cases, availableCases, lawyers, noti
   if (role === 'lawyer') {
     return (
       <View style={styles.overview}>
-        <StatCard label="Accepted" value={claimedCases.length} tone="green" />
-        <StatCard label="Available" value={availableCases.length} tone="amber" />
+        {canUseMatters && <>
+          <StatCard label="Accepted" value={claimedCases.length} tone="green" />
+          <StatCard label="Available" value={availableCases.length} tone="amber" />
+        </>}
         <StatCard label="Billing" value={profile.fnb_referral_plan || profile.collection_plan || 'basic'} />
       </View>
     );
@@ -186,18 +190,18 @@ function QuickAction({ title, detail, onPress }) {
   );
 }
 
-function MatterUpdates({ onOpenMatter }) {
+function MatterUpdates({ onOpenMatter, practice }) {
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    axiosInstance.get('/api/matter_summary').then((response) => {
+    axiosInstance.get('/api/matter_summary', practice ? { params: { workspace: 'practice' } } : undefined).then((response) => {
       if (active) setSummary(response.data);
     }).catch((failure) => {
       if (active) setError(failure.response?.data?.error || failure.message || 'Unable to load matter updates');
     });
     return () => { active = false; };
-  }, []);
+  }, [practice]);
 
   return (
     <View style={styles.card}>
@@ -227,7 +231,7 @@ function MatterUpdates({ onOpenMatter }) {
   );
 }
 
-function DashboardHome({ role, profile, cases, availableCases, lawyers, notifications, setTab, availableTabs, onOpenMatter }) {
+function DashboardHome({ role, profile, cases, availableCases, lawyers, notifications, setTab, availableTabs, onOpenMatter, practice }) {
   const name = profile.name || 'there';
   const nextCase = cases[0];
   const pendingApplications = lawyers.filter((item) => item.approved == null || item.approved === false);
@@ -236,7 +240,7 @@ function DashboardHome({ role, profile, cases, availableCases, lawyers, notifica
     <View>
       <Text style={styles.homeGreeting}>Hello, {name}</Text>
       <Text style={styles.homeSubtext}>Your key work is grouped below. Use the bottom bar to move between sections.</Text>
-      <DashboardOverview role={role} profile={profile} cases={cases} availableCases={availableCases} lawyers={lawyers} notifications={notifications} />
+      <DashboardOverview role={role} profile={profile} cases={cases} availableCases={availableCases} lawyers={lawyers} notifications={notifications} canUseMatters={availableTabs.includes('Matters')} />
 
       <Text style={styles.sectionTitle}>Quick Actions</Text>
       <View style={styles.quickGrid}>
@@ -262,7 +266,7 @@ function DashboardHome({ role, profile, cases, availableCases, lawyers, notifica
           <QuickAction title="Marketplace Settings" detail="Practice areas and verification" onPress={() => setTab('Marketplace Settings')} />
         </>}
       </View>
-      <MatterUpdates onOpenMatter={availableTabs.includes('Matters') || role === 'admin' ? onOpenMatter : null} />
+      {(availableTabs.includes('Matters') || role === 'admin') && <MatterUpdates practice={practice} onOpenMatter={onOpenMatter} />}
     </View>
   );
 }
@@ -394,7 +398,8 @@ function ClientCases({ profile, cases, dispatch, loading, onOpenMatter }) {
   </View>;
 }
 
-function CalendarPanel({ role, userId, cases, onOpenMatter }) {
+function CalendarPanel({ role, userId, cases, onOpenMatter, practice }) {
+  const showMatterDates = Boolean(onOpenMatter);
   const [selected, setSelected] = useState(new Date().toISOString().slice(0, 10));
   const [events, setEvents] = useState([]);
   const [matterSummary, setMatterSummary] = useState(null);
@@ -426,14 +431,15 @@ function CalendarPanel({ role, userId, cases, onOpenMatter }) {
   }, [storageKey]);
 
   useEffect(() => {
+    if (!showMatterDates) return undefined;
     let active = true;
-    axiosInstance.get('/api/matter_summary').then((response) => {
+    axiosInstance.get('/api/matter_summary', practice ? { params: { workspace: 'practice' } } : undefined).then((response) => {
       if (active) setMatterSummary(response.data);
     }).catch((error) => {
       if (active) setMatterSummaryError(error.response?.data?.error || error.message || 'Unable to load matter dates');
     });
     return () => { active = false; };
-  }, []);
+  }, [practice, showMatterDates]);
 
   useEffect(() => {
     AsyncStorage.setItem(storageKey, JSON.stringify(events)).catch(() => {});
@@ -459,7 +465,7 @@ function CalendarPanel({ role, userId, cases, onOpenMatter }) {
 
   return <View><Text style={styles.sectionTitle}>Calendar</Text>
     <Text style={styles.helper}>Track consultations, court dates, filing deadlines, and follow-ups.</Text>
-    <View style={styles.card}>
+    {showMatterDates && <View style={styles.card}>
       <Text style={styles.cardTitle}>Shared matter dates</Text>
       {matterSummaryError ? <Text style={styles.error}>{matterSummaryError}</Text> : !matterSummary ? <ActivityIndicator color="#f59e0b" /> : !matterSummary.dates.length ? <Empty>No upcoming matter dates.</Empty> : matterSummary.dates.map((item) => (
         <View key={item.id} style={styles.compactCard}>
@@ -468,7 +474,7 @@ function CalendarPanel({ role, userId, cases, onOpenMatter }) {
           <Button title="Open Matter Workspace" tone="secondary" onPress={() => onOpenMatter(item.case_id)} />
         </View>
       ))}
-    </View>
+    </View>}
     <Calendar onDayPress={(day) => setSelected(day.dateString)} markedDates={markedDates} />
     <View style={styles.card}>
       <Text style={styles.cardTitle}>Add item for {selected}</Text>
@@ -662,11 +668,18 @@ function BillingPanel({ profile, collectionPlan, setCollectionPlan, dispatch, lo
   </View>;
 }
 
-export default function DashboardScreen({ role }) {
+export default function DashboardScreen({ role, navigation, practice }) {
   const dispatch = useDispatch();
   const authUser = useSelector((state) => state.auth.user);
   const { profile, lawyers, clients, notifications, loading: userLoading, error: userError } = useSelector((state) => state.user);
-  const { cases, availableCases, loading: caseLoading, error: caseError } = useSelector((state) => state.cases);
+  const { cases: participantCases, adminCases, availableCases: storedAvailableCases, loading: caseLoading, error: caseError } = useSelector((state) => state.cases);
+  const servicePackage = profile.id === authUser?.id ? profile.practitioner_service_package : authUser?.practitioner_service_package;
+  const modules = (profile.id === authUser?.id ? profile.practice_modules : null) || authUser?.practice_modules || LEGACY_MODULES;
+  const practiceOwner = authUser?.practice_workspace?.role === 'owner';
+  const canUseMatters = modules.includes('matters');
+  const cases = role === 'admin' ? adminCases : role === 'lawyer' && !canUseMatters ? [] : participantCases;
+  const practiceCanReceiveCases = canUseMatters && (!practice || profile.practitioner_case_eligible);
+  const availableCases = practiceCanReceiveCases ? storedAvailableCases : [];
   const [tab, setTab] = useState(tabsByRole[role][0]);
   const [refreshing, setRefreshing] = useState(false);
   const [passwordSaving, setPasswordSaving] = useState(false);
@@ -677,10 +690,9 @@ export default function DashboardScreen({ role }) {
   const displayName = profile.name || authUser?.name || 'Dashboard';
   const availableTabs = useMemo(() => {
     if (role !== 'lawyer') return tabsByRole[role] || tabsByRole.client;
-    const rawPackage = String(profile.practitioner_service_package || profile.fnb_referral_plan || profile.collection_plan || '')
-      .trim().toLowerCase().replace(/\s+/g, '_');
-    return lawyerTabsByPackage[rawPackage] || lawyerTabsByPackage.all_three;
-  }, [profile.collection_plan, profile.fnb_referral_plan, profile.practitioner_service_package, role]);
+    const tabs = lawyerTabsByPackage[servicePackage || 'all_three'] || ['Home', 'Notifications', 'Billing', 'Practice Profile', 'Profile'];
+    return practiceOwner ? [...tabs, 'Practice Team'] : tabs;
+  }, [practiceOwner, role, servicePackage]);
 
   useEffect(() => {
     if (!availableTabs.includes(tab)) setTab(availableTabs[0]);
@@ -688,18 +700,21 @@ export default function DashboardScreen({ role }) {
 
   const load = useCallback(async () => {
     if (!authUser?.id) return;
-    const requests = [dispatch(fetchProfile({ role, id: authUser.id }))];
+    const requests = [dispatch(fetchProfile({ role: practice ? 'admin' : role, id: authUser.id }))];
     if (role === 'client') requests.push(dispatch(fetchCases(authUser.id)), dispatch(fetchNotifications(authUser.id)));
-    if (role === 'lawyer') requests.push(dispatch(fetchCases(authUser.id)), dispatch(fetchClients({ lawyer_id: authUser.id })), dispatch(fetchNotifications(authUser.id)));
+    if (role === 'lawyer') {
+      requests.push(dispatch(fetchNotifications(authUser.id)));
+      if (canUseMatters) requests.push(dispatch(fetchCases(authUser.id)), dispatch(fetchClients({ lawyer_id: authUser.id })));
+    }
     if (role === 'admin') requests.push(dispatch(fetchLawyers()), dispatch(fetchAdminCases(authUser.id)), dispatch(fetchNotifications(authUser.id)));
     await Promise.all(requests);
-  }, [authUser?.id, dispatch, role]);
+  }, [authUser?.id, canUseMatters, dispatch, practice, role]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (role !== 'lawyer' || !profile.id) return;
+    if (role !== 'lawyer' || !profile.id || !practiceCanReceiveCases) return;
     dispatch(fetchAvailableCases(profile.id));
-  }, [dispatch, profile.id, role]);
+  }, [dispatch, practiceCanReceiveCases, profile.id, role]);
   useEffect(() => {
     if (role !== 'lawyer') return;
     setCollectionPlan(profile.fnb_referral_plan || profile.collection_plan || 'basic');
@@ -783,13 +798,14 @@ export default function DashboardScreen({ role }) {
       notifications={notifications}
       setTab={setTab}
       availableTabs={availableTabs}
+      practice={practice}
       onOpenMatter={(id) => {
         setMatterToOpen(String(id));
         setTab(role === 'admin' ? 'Matter Workspace' : 'Matters');
       }}
     />;
     if (tab === 'Matters' || tab === 'Matter Workspace') {
-      return <MatterHub user={{ ...authUser, ...profile, role }} initialMatterId={matterToOpen} />;
+      return <MatterHub user={{ ...authUser, ...profile, role }} initialMatterId={matterToOpen} practice={practice} />;
     }
     if (tab === 'Quotation Requests') return <QuotationInbox />;
     if (tab === 'Virtual Office') {
@@ -801,11 +817,13 @@ export default function DashboardScreen({ role }) {
     if (tab === 'Marketplace Settings') return <MarketplaceSettings />;
     if (tab === 'Practice Profile') return <PractitionerProfileEditor user={{ ...authUser, ...profile }} />;
     if (tab === 'Virtual Accountant') return <AccountingHub />;
+    if (tab === 'Practice Team' && practiceOwner) return <PracticeTeam modules={modules} />;
     if (tab === 'Cases') return <ClientCases profile={profile} cases={cases} dispatch={dispatch} loading={caseLoading} onOpenMatter={(id) => {
       setMatterToOpen(String(id));
       setTab('Matters');
     }} />;
     if (tab === 'My Cases') return <View><Text style={styles.sectionTitle}>Case Management</Text>{!cases.length ? <Empty>No accepted cases yet.</Empty> : cases.filter((item) => item.status === 'claimed').map((item) => <CaseCard key={item.id} item={item} actions={<><Button title="Open Matter Workspace" onPress={() => { setMatterToOpen(String(item.id)); setTab('Matters'); }} />{item.platform_fee_status === 'pending' ? <Text style={styles.meta}>Fee will be included in FNB month-end collection.</Text> : null}</>} />)}</View>;
+    if (tab === 'Available' && !practiceCanReceiveCases) return <Empty>Complete practitioner verification and registration requirements to receive new referrals.</Empty>;
     if (tab === 'Available') return <View><Text style={styles.sectionTitle}>Available Cases</Text>{!availableCases.length ? <Empty>No matching open cases.</Empty> : availableCases.map((item) => <CaseCard key={item.id} item={item} actions={item.quotation_workflow ? <View><Text style={styles.body}>Client selection required. Submit or revise your proposal from Quotation Requests.</Text><Button title="Open Quotation Requests" tone="secondary" onPress={() => setTab('Quotation Requests')} /></View> : <Button title="Accept Case" onPress={() => setFeeCase(item)} />} />)}</View>;
     if (tab === 'Clients') {
       const ids = cases.filter((item) => item.status === 'claimed').map((item) => item.client_id);
@@ -872,7 +890,7 @@ export default function DashboardScreen({ role }) {
       })}</View>;
     }
     if (tab === 'Case Oversight' || tab === 'Client Case Matching') return <View><Text style={styles.sectionTitle}>{tab}</Text>{!cases.length ? <Empty>No cases available.</Empty> : cases.map((item) => <CaseCard key={item.id} item={item} actions={<><Button title="Open Matter Workspace" onPress={() => { setMatterToOpen(String(item.id)); setTab('Matter Workspace'); }} />{item.lawyer ? <Button title="Unassign Lawyer" tone="danger" onPress={async () => { try { await dispatch(unassignCase({ caseId: item.id, adminId: userId })).unwrap(); showSuccess('Lawyer unassigned'); } catch (error) { showError(error); } }} /> : <Text style={styles.warning}>Awaiting lawyer acceptance</Text>}</>} />)}</View>;
-    if (tab === 'Calendar') return <CalendarPanel role={role} userId={userId} cases={cases} onOpenMatter={availableTabs.includes('Matters') || role === 'admin' ? (id) => {
+    if (tab === 'Calendar') return <CalendarPanel role={role} userId={userId} cases={cases} practice={practice} onOpenMatter={availableTabs.includes('Matters') || role === 'admin' ? (id) => {
       setMatterToOpen(String(id));
       setTab(role === 'admin' ? 'Matter Workspace' : 'Matters');
     } : undefined} />;
@@ -894,15 +912,20 @@ export default function DashboardScreen({ role }) {
     />;
     if (tab === 'Profile') return <ProfilePanel profile={profile} role={role} onSave={saveProfile} saving={userLoading} onChangePassword={changePassword} passwordSaving={passwordSaving} />;
     return null;
-  }, [authUser, availableCases, availableTabs, caseLoading, cases, changePassword, clients, collectionPlan, dispatch, lawyers, load, matterToOpen, notifications, passwordSaving, profile, role, saveProfile, tab, userId, userLoading]);
+  }, [authUser, availableCases, availableTabs, caseLoading, cases, changePassword, clients, collectionPlan, dispatch, lawyers, load, matterToOpen, modules, notifications, passwordSaving, practice, practiceCanReceiveCases, practiceOwner, profile, role, saveProfile, tab, userId, userLoading]);
 
   return <View style={styles.screen}>
     <View style={styles.header}>
       <View style={styles.headerCopy}>
         <Text style={styles.eyebrow}>{role.toUpperCase()} DASHBOARD</Text>
-        <Text style={styles.title}>Legal Suise</Text>
+        <Text style={styles.title}>{practice?.name || 'Legal Suise'}</Text>
         <Text style={styles.subtitle}>{displayName} - {tab}</Text>
       </View>
+      {(practice || (role === 'admin' && authUser?.practice_workspace)) && (
+        <TouchableOpacity style={styles.workspaceButton} onPress={() => navigation.replace('WorkspaceChooser')}>
+          <Text style={styles.workspaceButtonText}>Switch workspace</Text>
+        </TouchableOpacity>
+      )}
       <Button title="Logout" tone="danger" onPress={() => dispatch(logout())} />
     </View>
     {(userError || caseError) && <Text style={styles.error}>{userError || caseError}</Text>}
@@ -919,6 +942,8 @@ export default function DashboardScreen({ role }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f3f4f6' },
   header: { backgroundColor: '#111827', paddingTop: 48, paddingHorizontal: 18, paddingBottom: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  workspaceButton: { backgroundColor: '#1f2937', borderColor: '#4b5563', borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
+  workspaceButtonText: { color: '#f9fafb', fontSize: 11, fontWeight: '800' },
   headerCopy: { flex: 1 },
   eyebrow: { color: '#f59e0b', fontSize: 11, fontWeight: '800', letterSpacing: 1.4 },
   title: { color: 'white', fontSize: 22, fontWeight: '800', marginTop: 2 },
